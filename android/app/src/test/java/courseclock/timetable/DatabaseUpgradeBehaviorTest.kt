@@ -14,9 +14,10 @@ import org.robolectric.annotation.Config
 /**
  * 数据库版本不匹配时的行为。
  *
- * 当前配置是 `fallbackToDestructiveMigration()`（见 [AppDatabase]，注释写明"个人 fork
- * 不做跨版本升级，库结构变化时直接重建"），所以**任何**版本不匹配都会重建库：课表、作息、
- * 课程全部消失，只留一份空库；用户看到的是一张空课表。
+ * 当前配置是 `fallbackToDestructiveMigration()` + **已写明的真实迁移**（见 [AppDatabase]
+ * 的 MIGRATION_10_11）：有迁移的版本走迁移保数据（10→11 的正确性由 Migration10To11Test
+ * 钉住），**没有**迁移的版本不匹配才会重建库：课表、作息、课程全部消失，只留一份空库；
+ * 用户看到的是一张空课表。
  *
  * 这条属于数据安全层面的事实，不能只停在"注释说了"。两个方向各一个类：
  * [AppDatabase] 是单例（静态 INSTANCE），同一个测试类里第二次打开不会重新判定版本，
@@ -60,15 +61,15 @@ class DatabaseUpgradeFromOldVersionTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    /** 旧版本（v9）遗留库被新版本（v10）打开。 */
+    /** 旧版本（v9）遗留库被新版本（v11）打开：9→11 没有迁移链，破坏性回退生效。 */
     @Test
     fun 旧版本库会被重建_旧数据不再保留() {
         LegacyDb.seed(context, userVersion = 9)
 
         val rows = LegacyDb.legacyRowsAfterOpen(context)
 
-        assertEquals("当前是 fallbackToDestructiveMigration：预期旧数据被清空。" +
-                "如果这里失败，说明有人加了真正的迁移——那是好事，请一并更新 AppDataBase 的注释与本文档",
+        assertEquals("没有迁移链的版本（如 9→11）仍是 fallbackToDestructiveMigration：预期旧数据被清空。" +
+                "如果这里失败，说明有人补齐了到该版本的迁移链——那是好事，请一并更新 AppDataBase 的注释与本文档",
                 0, rows)
     }
 }
@@ -79,10 +80,10 @@ class DatabaseDowngradeFromNewerVersionTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    /** 装回旧版本包时，库的版本比代码新（v11 > v10）：Room 的破坏性回退覆盖降级方向。 */
+    /** 装回旧版本包时，库的版本比代码新（v12 > v11）：Room 的破坏性回退覆盖降级方向。 */
     @Test
     fun 降级打开新版本库同样会被重建() {
-        LegacyDb.seed(context, userVersion = 11)
+        LegacyDb.seed(context, userVersion = 12)
 
         val rows = LegacyDb.legacyRowsAfterOpen(context)
 

@@ -102,8 +102,10 @@ class ReminderTimelinessGuardTest {
                 "本类排出的每一枚闹钟都必须是精确的：非精确闹钟（window > 0）会被 HyperOS 的 " +
                         "power_pending 策略推成 requester + 3 天，提醒等于不响。" +
                         "允许的只有 setExactAndAllowWhileIdle（提醒）与 setExact（倒计时刷新链）；" +
-                        "set / setWindow / setRepeating / setInexactRepeating / setAlarmClock 一律不得出现。",
-                setOf("setExactAndAllowWhileIdle", "setExact"),
+                        "setAlarmClock 仅限 canScheduleExactAlarms()==false 的降级分支（它本身是精确类、" +
+                        "无需 SCHEDULE_EXACT_ALARM 权限，见 CourseTime.schedule 的注释）。" +
+                        "set / setWindow / setRepeating / setInexactRepeating 一律不得出现。",
+                setOf("setExactAndAllowWhileIdle", "setExact", "setAlarmClock"),
                 scheduled)
     }
 
@@ -119,7 +121,9 @@ class ReminderTimelinessGuardTest {
     @Test
     fun 不使用会被系统延迟的调度框架() {
         val lowered = (schedulerCode + nativeClockCode).lowercase()
-        for (forbidden in listOf("workmanager", "jobscheduler", "setalarmclock")) {
+        // setAlarmClock 不在此列：它是精确类排法，只出现在 canScheduleExactAlarms()==false
+        // 的降级分支（见 调度器只使用精确闹钟 的说明）。
+        for (forbidden in listOf("workmanager", "jobscheduler")) {
             assertFalse("提醒不得改走 $forbidden：它们在 Doze/待机下会被延迟，" +
                     "而本 App 的 7 天滚动窗口依赖闹钟真的在那一刻响",
                     lowered.contains(forbidden))

@@ -129,8 +129,11 @@ class TodayColorfulService : RemoteViewsService() {
                         course.teacher.orEmpty(), status(course)).filter { it.isNotBlank() }.joinToString("，"))
             }
             return RemoteViews(packageName, R.layout.item_schedule_widget).apply {
-                // 不挂 setOnClickFillInIntent：小部件整体是纯展示，列表上已经没有任何
-                // PendingIntent 模板可填（见 AppWidgetUtils.refreshTodayWidget 的说明）。
+                // 行的点击：容器上的 setPendingIntentTemplate（AppWidgetUtils.refreshTodayWidget）
+                // 要配这一句才会生效 —— 没有 fillIn 的行在集合视图里不是可点项。fillIn 本身
+                // 不带 action/数据，点下去发的就是模板那条「打开主页」的 PendingIntent。
+                // 为什么行根布局可以挂而 ListView 不行：这不是 AdapterView，是普通 LinearLayout。
+                setOnClickFillInIntent(R.id.ll_contentPanel, Intent())
                 setImageViewBitmap(R.id.iv_schedule, bitmap(view, width, height))
                 setContentDescription(R.id.iv_schedule, description.joinToString("，"))
             }
@@ -223,6 +226,10 @@ class TodayColorfulService : RemoteViewsService() {
          * 设计稿横条右侧的状态列：倒计时期间是「大号数字 + 分钟下课」两行，其余是一行文字状态。
          *
          * 状态本身不靠颜色区分：文字状态（正在上课 / 下一节 / 已结束 …）与数字都在，颜色只是加重。
+         *
+         * 倒计时两行**各自居中**（用户实测反馈）：原先数字贴着「分钟下课」右缘，单位数看着像
+         * 掉了半个字，而且随位数变化（10 → 9）左右跳动。数字居于标签正上方后，一位数两位数
+         * 都稳在同一条中轴上。非倒计时的一行状态仍是右对齐 —— 它贴着卡片右槽，与设计一致。
          */
         private fun statusBadge(context: Context, course: CourseBean, maxWidth: Int): View {
             val minutes = countdown(course)
@@ -234,13 +241,13 @@ class TodayColorfulService : RemoteViewsService() {
                 }
             }
             return column(context).apply {
-                gravity = Gravity.END
+                gravity = Gravity.CENTER_HORIZONTAL
                 line(label(context, minutes.toString(), 26f).apply {
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_END
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
                     setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
                 })
                 line(label(context, "分钟下课", font - 1, true).apply {
-                    textAlignment = View.TEXT_ALIGNMENT_VIEW_END
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
                 })
             }
         }
@@ -394,8 +401,13 @@ class TodayColorfulService : RemoteViewsService() {
             }
             val nextLabel = future.firstOrNull()?.let {
                 val prefix = if (DayWidgetSchedule.isOngoing(times, it) { refreshMillis }) "同时上课" else "接下来"
-                label(context, "$prefix ${times.startOf(it).ifEmpty { "待定" }} · ${it.courseName}" +
-                        if (future.size > 1) " · 另有${future.size - 1}节" else "",
+                // 教室跟着课名写在同一行（用户要求：`接下来 16:35 · 形式与政策7 · F302`）——
+                // 下一节是**还没到**的课，正文里没有它的任何信息，这一行是它唯一的去处；
+                // 教室未填时整段省略，不留一个空的 ` · `（与「另有N节」同一套拼法）。
+                val room = it.room?.takeIf(String::isNotBlank)
+                label(context, listOf("$prefix ${times.startOf(it).ifEmpty { "待定" }}", it.courseName,
+                        room.orEmpty(), if (future.size > 1) "另有${future.size - 1}节" else "")
+                        .filter(String::isNotBlank).joinToString(" · "),
                         secondary = true, lines = 1).apply { setPadding(0, dp(8), 0, 0) }
             }
             fitTime(time, infoWidth)

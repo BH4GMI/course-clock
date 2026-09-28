@@ -48,6 +48,9 @@ import org.robolectric.annotation.Config
  * 播种一门**正好跨过当前时刻**的课（10 分钟前开始、15 分钟后下课），于是取值是确定的：
  * 距下课恒为 15 分钟（向上取整对 14 分 01 秒~15 分整都给出 15）。这样就不必去晃系统时钟，
  * 也就不受 Robolectric 时钟语义变化的影响。
+ *
+ * 常驻状态从每天 6:00 起才展示今日课程；为了保证用例在凌晨运行同样确定，播种与断言统一
+ * 使用锚点时刻 [anchor]（真实时间在 6 点前就取当天 12:00），不依赖系统时钟的时段。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [23, 29], application = android.app.Application::class)
@@ -64,6 +67,17 @@ class OngoingNotificationTest {
                 .getNotification(CourseReminderNotifier.ONGOING_NOTIFICATION_ID)
 
     private val clock = SimpleDateFormat("HH:mm", Locale.US)
+
+    /** 断言与播种共用的时刻：取真实时间在 8~22 点内的值，否则用当天 12:00，
+     *  保证 6:00 展示门槛与提前 119 分钟的课前场景都不随时段漂移。 */
+    private val anchor: Long = CourseReminderScheduler.run {
+        val real = System.currentTimeMillis()
+        val hour = java.util.Calendar.getInstance().run {
+            timeInMillis = real
+            get(java.util.Calendar.HOUR_OF_DAY)
+        }
+        if (hour in 8..22) real else nextTriggerMillisAt(startOfDayMillis(real), 12)
+    }
 
     private fun minuteOffset(from: Long, minutes: Int): String =
             clock.format(Date(from + minutes * 60_000L))
@@ -86,7 +100,7 @@ class OngoingNotificationTest {
         context.getDatabasePath("wakeup").delete()
         val database = AppDatabase.getDatabase(context)
 
-        val now = System.currentTimeMillis()
+        val now = anchor
         database.tableDao().clearAllTables()
         database.timeTableDao().clearAllTimeTables()
         database.timeTableDao().insertTimeTable(TimeTableBean(id = 1, name = "示例作息"))
@@ -111,33 +125,36 @@ class OngoingNotificationTest {
                 .commit()
         assertNotNull("课程应能从数据库映射为当前状态，now=$now; " +
                 courseclock.timetable.utils.CourseReminderScheduler.nearbyOccurrences(context, now),
-                courseclock.timetable.utils.CourseReminderScheduler.currentOngoingState(context))
+                courseclock.timetable.utils.CourseReminderScheduler.currentOngoingState(context, now))
     }
 
     @Test
     fun systemTimeoutDoesNotHideTheCourseButUserDismissalDoes() {
         val scheduler = courseclock.timetable.utils.CourseReminderScheduler
-        val keys = scheduler.currentOngoingState(context)!!.entries.map { it.key }.toSet()
-        val now = System.currentTimeMillis()
-        scheduler.dismissStatus(context, keys, now, now)
+        val keys = scheduler.currentOngoingState(context, anchor)!!.entries.map { it.key }.toSet()
+        scheduler.dismissStatus(context, keys, anchor, anchor)
         assertNotNull("系统超时不能被解释为用户隐藏", posted)
-        scheduler.dismissStatus(context, keys, now + 60_000L, now)
-        CourseReminderNotifier.refreshOngoing(context)
-        val next = scheduler.currentOngoingState(context)!!
-        assertTrue("用户隐藏后，同一次课程不能复活", next.entries.none { it.key in keys })
-        assertTrue("周课的下一次实例仍然常驻", next.transitionAt > now + 24 * 60 * 60_000L)
-        assertTrue(posted!!.extras.getString(Notification.EXTRA_TEXT)!!.contains("距离上课"))
+        scheduler.dismissStatus(context, keys, anchor + 60_000L, anchor)
+        CourseReminderNotifier.refreshOngoing(context, anchor)
+        assertNull("用户隐藏今日唯一一门课后必须撤销常驻，不预告次日的课", posted)
     }
 
     @Test
     fun showsTheClassInProgressOnTheSilentChannel() {
-        CourseReminderNotifier.refreshOngoing(context)
+        CourseReminderNotifier.refreshOngoing(context, anchor)
 
         val notification = posted
         assertNotNull("正在上课时应当有一条常驻通知", notification)
         assertEquals("高等数学", notification!!.extras.getString(Notification.EXTRA_TITLE))
         assertTrue(notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("B210"))
-        if (android.os.Build.VERSION.SDK_INT >= 24) assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        // 下课倒计时在**正文**里说清楚（这门课距下课 15 分钟，在窗口内）；时间栏不许再挂
+        // Chronometer 倒计时 —— 用户实测会把它读成通知时间（"7 分钟后"和"7 分钟前发的"
+        // 长得一模一样）。`when` 必须回到真实投递时刻，不是下课时刻。
+        assertTrue("下课倒计时必须写进正文: ${notification.extras.getString(Notification.EXTRA_TEXT)}",
+                notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("还有 15 分钟下课"))
+        assertTrue("时间栏不许挂 Chronometer 倒计时",
+                !notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false))
+        assertTrue("when 必须是投递时刻而不是下课时刻", notification.`when` == anchor)
         if (android.os.Build.VERSION.SDK_INT >= 26) assertEquals("状态更新必须走静默渠道",
                 CourseReminderNotifier.ONGOING_CHANNEL_ID, notification.channelId)
         assertTrue("状态通知携带 ongoing 标志；Android 14 起仍允许用户主动划走",
@@ -146,7 +163,7 @@ class OngoingNotificationTest {
 
     @Test
     fun doesNotAlertAgainOnEveryMinuteUpdate() {
-        CourseReminderNotifier.refreshOngoing(context)
+        CourseReminderNotifier.refreshOngoing(context, anchor)
 
         val notification = posted
         assertNotNull(notification)
@@ -155,22 +172,21 @@ class OngoingNotificationTest {
     }
 
     @Test fun futureDatabaseCoursePersistsAndUsesNonWakeupDisplayButWakeupBoundary() {
-        val now = System.currentTimeMillis()
-        val course = CourseReminderScheduler.currentOngoingState(context, now)!!.entries.single()
+        val course = CourseReminderScheduler.currentOngoingState(context, anchor)!!.entries.single()
         val before = course.startAt - 119 * 60_000L
         CourseReminderNotifier.refreshOngoing(context, before)
         assertTrue(posted!!.extras.getString(Notification.EXTRA_TEXT)!!.contains("距离上课 1 小时 59 分钟"))
-        val nextWeek = CourseReminderScheduler.currentOngoingState(context, course.endAt)!!
-        assertTrue(nextWeek.transitionAt > course.endAt + 24 * 60 * 60_000L)
+        assertNull("今日课程全部结束后常驻撤销，不预告之后的日子",
+                CourseReminderScheduler.currentOngoingState(context, course.endAt))
 
-        CourseReminderScheduler.hideStatus(context, setOf(course.key))
+        CourseReminderScheduler.hideStatus(context, setOf(course.key), anchor)
         val manager = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
         val alarms = shadowOf(manager).scheduledAlarms.filter {
             shadowOf(it.operation).savedIntent.action == CourseReminderScheduler.ACTION_REFRESH_STATUS
         }
-        assertEquals(setOf(android.app.AlarmManager.RTC, android.app.AlarmManager.RTC_WAKEUP), alarms.map { it.type }.toSet())
-        assertEquals("隐藏本次后仍保留当前课程结束边界，用于清理本次隐藏记录", course.endAt,
-                alarms.single { it.type == android.app.AlarmManager.RTC_WAKEUP }.triggerAtTime)
+        assertEquals("今日课程隐藏后只剩边界唤醒链：最早边界是课程结束，用于清理隐藏记录",
+                setOf(android.app.AlarmManager.RTC_WAKEUP), alarms.map { it.type }.toSet())
+        assertEquals(course.endAt, alarms.single().triggerAtTime)
     }
 
     @Test fun smallWidgetAloneStillRegistersTheCountdownChain() {
@@ -188,11 +204,11 @@ class OngoingNotificationTest {
 
     @Test
     fun disappearsWhenTheOptionIsSwitchedOff() {
-        CourseReminderNotifier.refreshOngoing(context)
+        CourseReminderNotifier.refreshOngoing(context, anchor)
         assertNotNull("前提：开着的时候确实有", posted)
 
         context.getPrefer().edit().putString(CourseNotificationSettings.KEY_STATUS_MODE, "OFF").commit()
-        CourseReminderNotifier.refreshOngoing(context)
+        CourseReminderNotifier.refreshOngoing(context, anchor)
 
         assertNull("关掉选项后必须撤掉，否则用户会以为没关干净", posted)
     }
@@ -200,7 +216,7 @@ class OngoingNotificationTest {
     @Test
     fun disappearsWhenTheMasterSwitchIsOffEvenIfTheOptionStaysOn() {
         context.getPrefer().edit().putBoolean(Const.KEY_COURSE_REMIND, false).commit()
-        CourseReminderNotifier.refreshOngoing(context)
+        CourseReminderNotifier.refreshOngoing(context, anchor)
 
         assertNull("总闸关着就不该有这条通知", posted)
     }
@@ -212,7 +228,7 @@ class OngoingNotificationTest {
             AppDatabase.getDatabase(context).tableDao().clearAllTables()
         }
 
-        CourseReminderNotifier.refreshOngoing(context)
+        CourseReminderNotifier.refreshOngoing(context, anchor)
 
         assertNull("没有课表时不该留一条常驻残留", posted)
     }

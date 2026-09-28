@@ -75,6 +75,18 @@ class DayWidgetCountdownTest {
         return found
     }
 
+    /** 递归收集这一行里的全部 TextView（对齐断言要看控件本身，不只是文字）。 */
+    private fun recursiveLabels(view: View): List<TextView> {
+        val found = ArrayList<TextView>()
+        if (view is TextView) found.add(view)
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                found.addAll(recursiveLabels(view.getChildAt(index)))
+            }
+        }
+        return found
+    }
+
     /** 递归收集这一行里所有形如「还有 N 分钟下课」的文字。 */
     private fun countdownTexts(view: View): List<String> =
             recursiveTexts(view).filter { it.contains("分钟下课") }
@@ -93,7 +105,10 @@ class DayWidgetCountdownTest {
                 TimeDetailBean(node = 1, startTime = "08:00", endTime = "08:40", timeTable = 1),
                 TimeDetailBean(node = 2, startTime = "08:50", endTime = "09:30", timeTable = 1),
                 TimeDetailBean(node = 3, startTime = "09:55", endTime = endTime, timeTable = 1),
-                TimeDetailBean(node = 4, startTime = "09:55", endTime = endTime, timeTable = 1)))
+                TimeDetailBean(node = 4, startTime = "09:55", endTime = endTime, timeTable = 1),
+                // 第 5 节：给「下一节摘要要带教室」那条用例用。必须有作息行 —— 缺行的课
+                // 起止时刻读成空串、被排进「待定」组，那条用例会测到自己没想测的东西。
+                TimeDetailBean(node = 5, startTime = "10:45", endTime = "11:25", timeTable = 1)))
         dataBase.tableDao().insertTable(TableBean(
                 id = tableId,
                 tableName = "倒计时用例",
@@ -176,6 +191,15 @@ class DayWidgetCountdownTest {
         val texts = recursiveTexts(combined)
         assertTrue("大号数字必须单独出现（设计稿的倒计时是数字 + 标签两行）: $texts",
                 texts.contains("10"))
+        // 徽标两行各自居中（用户实测反馈）：数字原先贴着「分钟下课」右缘，单位数看着像
+        // 掉了半个字，位数变化（10 → 9）还会左右跳。数字必须落在标签正上方的中轴上。
+        val labels = recursiveLabels(factory.initView(context, 0))
+        assertEquals("徽标数字必须居中于「分钟下课」之上: ${labels.map { it.text }}",
+                View.TEXT_ALIGNMENT_CENTER,
+                labels.first { it.text.toString() == "10" }.textAlignment)
+        assertEquals("「分钟下课」与数字同一中轴: ${labels.map { it.text }}",
+                View.TEXT_ALIGNMENT_CENTER,
+                labels.first { it.text.toString() == "分钟下课" }.textAlignment)
         assertTrue("最后一课上方应补充已结束摘要: $texts",
                 texts.any { it.startsWith("已结束 ") && it.contains(" 节 · ") })
         // 口径已按设计稿改：窄形态里「教室」与「时段」是**两行**（原先并成 `时段 · 教室` 一行），
@@ -224,5 +248,43 @@ class DayWidgetCountdownTest {
         val lines = countdownTexts(view)
         assertEquals("带倒计时的行数不对：$lines", 1, lines.size)
         assertTrue("倒计时那句话不对：$lines", lines[0].contains(phrase))
+    }
+
+    /**
+     * 下一节摘要必须带教室（用户实测反馈的原文是 `接下来 16:35 形式与政策7`，缺教室）。
+     *
+     * 这一行的意义在于：下一节是**还没到**的课，卡片正文里没有它的任何信息，用户要靠这一行
+     * 决定"往哪走"。这里只钉这次的契约：教室必须与课名同时出现在那一行里，
+     * 而且整格里只有这一条摘要（多了会让"课名被教室挤掉"这类回归从断言缝里溜过去）。
+     */
+    @Test
+    fun nextCourseSummaryKeepsRoom() = runBlocking {
+        seedDatabase()
+        val dataBase = AppDatabase.getDatabase(context)
+        // 只留两门课：当前这门（第 3~4 节，10:35 下课）与下一节（第 5 节，10:45 开始，F302）。
+        // 种子里的「已上课程」虽然已经上完，但它们同样排在今天，会和下一节摘抢空间；
+        // 它们的时间段里又没有第 1 节之后的作息行，起止读成空串、被排进「待定」组，
+        // 于是「下一节」到底是谁还会随插入顺序变 —— 这条用例只想看下一节摘要，先清干净。
+        // 删的是基础课（id=1、2）：CourseDetailBean 的外键是 ON DELETE CASCADE，明细随它走。
+        dataBase.courseDao().deleteCourseBaseBeanOfTable(1, 1)
+        dataBase.courseDao().deleteCourseBaseBeanOfTable(2, 1)
+        dataBase.courseDao().insertCourses(
+                listOf(CourseBaseBean(id = 9, courseName = "形式与政策7",
+                        color = "#ff2979ff", tableId = 1)),
+                (1..7).map { day ->
+                    CourseDetailBean(id = 9, day = day, room = "F302", teacher = "测试",
+                            startNode = 5, step = 1, startWeek = 1, endWeek = 30,
+                            type = 0, tableId = 1, timeGroup = "")
+                })
+        val underTest = factory()
+        // 10:25：当前是第 3~4 节（10:35 下课），下一节就是形式与政策7。
+        underTest.setNow(at(10, 25))
+        // 尺寸必须落在 **Focus** 形态：360×300dp 会被判成 Large（250dp 见方以上），
+        // 走的是整周时间轴，根本没有「下一节摘要」这一行 —— 断言会测到自己没想测的东西。
+        val texts = recursiveTexts(underTest.initView(context, 0))
+        val next = texts.firstOrNull { it.contains("接下来") }
+        assertEquals("下一节摘要应当恰好一条：$texts", 1, texts.count { it.contains("接下来") })
+        assertTrue("下一节摘要必须带教室：$texts", next != null && next.contains("F302"))
+        assertTrue("课名不能为了教室让位：$next", next != null && next.contains("形式与政策7"))
     }
 }

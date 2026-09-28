@@ -45,9 +45,9 @@ class ScheduleLoadingTest {
             database.tableDao().insertTable(TableBean(1, "课表一"))
             database.tableDao().insertTable(TableBean(2, "课表二"))
             database.courseDao().insertSingleCourse(CourseBaseBean(1, "单周课", "", 1), listOf(
-                    CourseDetailBean(1, 1, null, null, 1, 2, 1, 8, 1, 1)))
+                    CourseDetailBean(1, 1, "", null, 1, 2, 1, 8, 1, 1)))
             database.courseDao().insertSingleCourse(CourseBaseBean(2, "未来课", "", 1), listOf(
-                    CourseDetailBean(2, 2, null, null, 1, 2, 5, 8, 0, 1)))
+                    CourseDetailBean(2, 2, "", null, 1, 2, 5, 8, 0, 1)))
         }
         model = ScheduleViewModel(application)
         model.table = TableBean(1, "课表一", showOtherWeekCourse = false)

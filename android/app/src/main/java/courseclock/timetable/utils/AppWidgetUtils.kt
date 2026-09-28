@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import courseclock.timetable.AppDatabase
 import courseclock.timetable.R
 import courseclock.timetable.bean.TableBean
+import courseclock.timetable.schedule.ScheduleActivity
 import courseclock.timetable.schedule_appwidget.ScheduleAppWidget
 import courseclock.timetable.schedule_appwidget.ScheduleAppWidgetService
 import courseclock.timetable.today_appwidget.SmallTodayCourseAppWidget
@@ -279,8 +280,9 @@ object AppWidgetUtils {
         }
         val lvIntent = weekIntent(context, tableBean.id, appWidgetId)
         mRemoteViews.setRemoteAdapter(R.id.lv_schedule, lvIntent)
-        // 与日视图同一个口径：小部件是纯展示，不挂任何会打开 App 的点击入口，
-        // 否则「添加小部件」选择器里点一下会被它吃掉（见 refreshTodayWidget 里的说明）。
+        // 周视图保持纯展示、不挂点击入口：日视图按下去会打开主页（见 refreshTodayWidget），
+        // 周视图的格子里是整周课表，点进去落到"今天"反而突兀；要挂也是同一条路 ——
+        // 根面板 setOnClickPendingIntent + lv_schedule 挂模板，行上 fillIn。
 
         appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.lv_schedule)
         appWidgetManager.updateAppWidget(appWidgetId, mRemoteViews)
@@ -334,23 +336,29 @@ object AppWidgetUtils {
         mRemoteViews.setTextViewText(R.id.tv_date, title)
         mRemoteViews.setContentDescription(R.id.tv_date, "$fullTitle，$fullSummary")
         mRemoteViews.setTextViewText(R.id.tv_summary, summary)
-        // 小部件上**不挂任何点击入口**（用户实测：在「添加小部件」选择器里点一下，被小部件自己
-        // 的点击吃掉，结果是打开 App 而不是把这个小部件放上去）。
+        // 点击入口：按一下小部件任意位置 → 打开主页（ScheduleActivity，与桌面图标同一条
+        // 任务栈路径，系统直接复用已有任务，见 AndroidManifest 里"入口与栈根合一"的说明）。
         //
-        // 之前这里挂了两处「点一下打开课表」：
-        //   · setOnClickPendingIntent(R.id.tv_date, …)  —— 表头那一行；
-        //   · setPendingIntentTemplate(R.id.lv_course, …) —— 课程列表整块（集合型 RemoteViews
-        //     的原生做法，因为 ListView 是 AdapterView，直接 setOnClickListener 会在**宿主**的
-        //     RemoteViews.apply 阶段抛 RuntimeException，provider 侧抓不到，用户只看到
-        //     「载入窗口小部件时出现问题」）。
-        // 两处合起来几乎覆盖整个小部件，选择器的预览又是一份真实 RemoteViews，于是点哪儿都是
-        // 进 App。而这个点击**没法按场景区分**：RemoteViews 不知道自己在桌面上还是选择器里。
+        // 挂两层，合起来覆盖整张卡：
+        //   · setOnClickPendingIntent(R.id.rl_panel, …) —— 根面板。表头、内边距这些没有
+        //     子控件吃触摸的地方，触摸会冒泡回根视图自己的点击处理；
+        //   · setPendingIntentTemplate(R.id.lv_course, …) —— 课程列表。ListView 是
+        //     AdapterView，直接 setOnClickPendingIntent 会在**宿主**的 RemoteViews.apply
+        //     阶段抛 RuntimeException（provider 侧抓不到，桌面上永远显示「载入窗口小部件时
+        //     出现问题」，见 WidgetAdapterViewClickTest），集合型的原生做法就是容器挂模板、
+        //     行根布局挂 fillIn（见 TodayColorfulService.getViewAt）。列表自己会吃掉落在
+        //     它身上的触摸，根面板的点击盖不到这里，两层缺一就会有一块点不进去。
         //
-        // 取舍：选择器"点一下就把小部件放上去"是添加路径上的硬需求（放不上去，后面全都无从谈起），
-        // 而"点小部件进 App"只是顺手的便利 —— 桌面图标、抽屉入口都能进 App。所以便利让给需求，
-        // 整个小部件改成纯展示，点击事件交回宿主。
-        //
-        // 改这里之前先想清楚：只要再挂回任意一个 PendingIntent，选择器那条路就又会被吃掉。
+        // ## 为什么现在敢挂：当初摘掉点击，是因为「添加小部件」选择器里点一下被 PendingIntent
+        // 吃掉、小部件放不到桌面上。恢复的依据与那次取舍的完整记录在 WidgetAdapterViewClickTest：
+        // 当前预览配置（只写 previewImage、不写 previewLayout）下，选择器只显示静态 PNG，
+        // 不会渲染这里发出去的 RemoteViews。如果哪天选择器又开始吃点击，第一嫌疑人是预览
+        // 配置（是不是加了 previewLayout），第二嫌疑才是这两行 PendingIntent。
+        val openApp = PendingIntent.getActivity(context, 0,
+                Intent(context, ScheduleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        mRemoteViews.setOnClickPendingIntent(R.id.rl_panel, openApp)
+        mRemoteViews.setPendingIntentTemplate(R.id.lv_course, openApp)
 
         // 只有一条列表，索引 0 就是表头那一天：日期与内容不可能再对不上。
         mRemoteViews.setRemoteAdapter(R.id.lv_course, dayIntent(context, dayUri(appWidgetId)))

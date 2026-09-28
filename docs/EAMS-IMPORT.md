@@ -66,6 +66,9 @@ App 侧的实现契约（改 `WebViewLoginFragment` 或 `sues/SuesSliderSolver.k
   输入账号密码时不盖遮罩；被退回账号密码新文档时，首次 `armed=false` 上报撤下遮罩。
 - **等待上限**：滑动登录页接管后 20 秒仍未上报就绪图片，就停表、撤罩并提示手动验证。
   账号密码提交后的跳转阶段不启动这个滑块等待计时器。用户可随时停止自动脚本。
+- **遮罩总上限（60 秒）**：遮罩每次盖上都起一个总看门狗，任何路径（门户→教学服务中心
+  导航停滞、提交后跳转不结束、脚本停止上报）超过 60 秒没有任何一步撤罩，就按超时整链
+  降级为手动并提示；滑块分支自己的 20 秒放弃先于它生效。遮罩每次重新盖上都重新计时。
 
 事件语义核对（2026-09-19）：采用浏览器原生 `addEventListener('submit', ..., true)`，
 参见 [MDN：submit 事件](https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/submit_event)

@@ -103,11 +103,21 @@
 
     </LinearLayout>
 
+    <!--
+        listSelector / cacheColorHint 显式置透明，理由与 today_course_app_widget.xml 里的
+        lv_course 相同：ListView 在宿主（桌面）里是真正可触摸的视图，不写这两条时按压会画出
+        宿主主题自带的深色高亮（HyperOS 上的"黑框"），颜色由桌面主题决定、应用侧压不住。
+        布局 XML 的显式属性优先级高于宿主主题默认值，任何桌面都成立。这个列表真的会滚动
+        （一屏放不下整周），cacheColorHint 透明同时防住软件渲染宿主上滚动时的黑底闪现。
+        周视图保持纯展示（行上没有 fillIn），透明 selector 不会误吞任何点击。
+    -->
     <ListView
         android:id="@+id/lv_schedule"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_below="@id/weekName"
-        android:divider="@null" />
+        android:divider="@null"
+        android:listSelector="@android:color/transparent"
+        android:cacheColorHint="@android:color/transparent" />
 
 </RelativeLayout>

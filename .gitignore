@@ -59,3 +59,34 @@ device_db/
 # 滑块求解器全语料对拍用的临时夹具（162 个文件，只在本机跑，不入库）。
 # 注意：gitignore 不支持行内注释——注释必须单独占一行，否则整行（连注释）都会被当成模式。
 android/app/src/test/resources/sues_captcha_full/
+
+# ---- 真机排查现场（不入库）--------------------------------------------------
+# 以下文件是排查 HyperOS 3.0 上 system_server 线程泄漏时留在仓库根目录的原始素材：
+# logcat / boot_log / dropbox 转储、从设备拉下来的系统库（libart.so，12 MB 第三方二进制）、
+# 探针脚本与测量建模。它们描述的是设备与系统侧的问题，不是本应用的构建输入，也不含应用源码；
+# 需要重做排查时按同名文件重新生成即可。
+#
+# `t6` 与 `holder*.txt` 没有可辨识的后缀，实际是内存/线程计数与 SLUB 转储，按精确文件名忽略。
+boot_log.txt
+dropbox_full.txt
+logcat_*.txt
+libart.so
+kerncost*.sh
+ssprobe*.sh
+recheck.sh
+threadcost_test.sh
+ss_threads.txt
+gids.txt
+gm.txt
+holder*.txt
+m.log
+v.log
+v2.log
+t6
+leak-growth-model.md
+
+# 设计稿 HTML：本次决定不入库。docs/ 下已入库的两份历史设计稿不在此规则内（gitignore 不作用于已跟踪文件）。
+docs/widget-redesign.html
+
+# 会话工具的临时工作目录（截图与 UI dump），不是工程输入。
+.dsh_tmp/

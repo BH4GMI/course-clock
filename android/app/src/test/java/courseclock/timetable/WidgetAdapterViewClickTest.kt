@@ -84,54 +84,75 @@ class WidgetAdapterViewClickTest {
     }
 
     /**
-     * 反过来的一半：日视图的列表上**不许挂任何点击入口**。
+     * 日视图点击入口的**现契约**：整张卡按下去打开主页（ScheduleActivity）。
      *
-     * 上一版这条测试是反向的 —— 它要求列表必须挂 `setPendingIntentTemplate` +
-     * `setOnClickFillInIntent`。那套写法本身没错（集合型 RemoteViews 的原生机制，也躲开了上面那个
-     * `AdapterView.setOnClickListener` 崩溃），但它有一个当时没看到的代价：**它让整个小部件变成了
-     * 可点的**。用户在「添加小部件」选择器里点一下，选择器渲染的是一份真实的 RemoteViews，
-     * 点击被小部件自己的 PendingIntent 吃掉 —— 结果是打开 App，而不是把这个小部件放上去。
+     * 这条断言的三段历史：
+     * 1. 最初挂 `setPendingIntentTemplate` + `setOnClickFillInIntent`（集合型 RemoteViews
+     *    的原生机制，躲开上面 AdapterView 的崩溃）；
+     * 2. 第二版全禁 —— 「添加小部件」选择器里点一下被 PendingIntent 吃掉，打开 App
+     *    而不是把小部件放上去，整个小部件被迫改成纯展示（当时没有任何办法区分点击来自
+     *    桌面还是选择器：RemoteViews 不知道自己在哪）；
+     * 3. 现在（第三版）恢复点击。恢复的依据：预览配置是**只写 previewImage、不写
+     *    previewLayout**，选择器只显示静态 PNG、不会渲染 provider 发出去的 RemoteViews
+     *    （info XML 的说明里也有实测记录）。previewLayout 是 HyperOS 上唯一被实测会用
+     *    AppWidgetHostView 托管成真实 RemoteViews 的预览路径，所以它仍是禁区 ——
+     *    下面把这一点一并钉进断言：有人往 info 里加 previewLayout 的话，选择器吃点击
+     *    的老问题就会回来，这条测试要在提交前拦住它。
      *
-     * 而我们没有任何办法区分"点击来自桌面"还是"点击来自选择器"：RemoteViews 不知道自己在哪。
-     * 取舍见 `AppWidgetUtils.refreshTodayWidget` 的注释：添加路径是硬需求，点击进 App 只是顺手的
-     * 便利（桌面图标、抽屉入口都能进）。所以整个小部件改成纯展示。
-     *
-     * 断言写成"这两个文件里不许出现这些调用"，并且先钉住扫描目标没跑偏（文件里必须还有
-     * `setRemoteAdapter(R.id.lv_course`）—— 否则文件被改名/搬走之后，这条"不许出现"会变成
-     * 永远为真的空断言。
+     * 断言写成源码扫描：RemoteViews 的挂载发生在宿主侧，Robolectric 看不到效果，只有
+     * "代码里必须出现/不许出现哪些调用"是 provider 侧可验证的事实。
      */
     @Test
-    fun `日视图列表不挂任何点击入口`() {
+    fun `日视图点击按契约挂载且预览保持静态`() {
         val utilsFile = File(moduleDir, "src/main/java/courseclock/timetable/utils/AppWidgetUtils.kt")
         val utils = stripComments(utilsFile.readText())
         assertTrue("扫描目标跑偏了：${utilsFile.name} 里找不到日视图的 setRemoteAdapter(R.id.lv_course",
                 utils.contains("setRemoteAdapter(R.id.lv_course"))
-
-        for (forbidden in listOf(
-                "setPendingIntentTemplate(R.id.lv_course",
-                "setOnClickPendingIntent(R.id.tv_date",
-                "setOnClickPendingIntent(R.id.lv_schedule")) {
-            assertTrue("日视图/周视图不该挂点击入口：$forbidden（会在选择器里被吃掉，导致点一下不进添加流程）",
-                    !utils.contains(forbidden))
-        }
+        // 根面板 + 列表模板，两层缺一就有一块点不进去：列表（AdapterView）自己吃触摸，
+        // 根面板的点击盖不到它；反过来模板也只对列表区域生效。
+        assertTrue("日视图根面板必须挂点击（表头/内边距区域的入口）",
+                utils.contains("setOnClickPendingIntent(R.id.rl_panel"))
+        assertTrue("日视图列表必须挂模板（课程区域的入口，AdapterView 只能这么挂）",
+                utils.contains("setPendingIntentTemplate(R.id.lv_course"))
+        assertTrue("点击必须指向桌面入口 ScheduleActivity（与图标同一条任务栈路径）",
+                utils.contains("ScheduleActivity::class.java"))
 
         val serviceFile = File(moduleDir,
                 "src/main/java/courseclock/timetable/today_appwidget/TodayColorfulService.kt")
         val service = stripComments(serviceFile.readText())
         assertTrue("扫描目标跑偏了：${serviceFile.name} 里找不到 item_schedule_widget",
                 service.contains("R.layout.item_schedule_widget"))
-        assertTrue("没有模板可填时不该留 setOnClickFillInIntent（死动作）",
-                !service.contains("setOnClickFillInIntent"))
+        assertTrue("行根布局必须挂 fillIn（没有它模板不生效、行不是可点项）",
+                service.contains("setOnClickFillInIntent(R.id.ll_contentPanel"))
+
+        // 周视图保持纯展示：格子是整周课表，点进去落到"今天"反而突兀（见 AppWidgetUtils
+        // 里周视图刷新处的说明）。
+        assertTrue("周视图仍是纯展示，不该挂点击入口",
+                !utils.contains("setOnClickPendingIntent(R.id.lv_schedule"))
+
+        // 选择器安全的根基：两个日视图 provider 都只写 previewImage、不写 previewLayout。
+        for (infoName in listOf("today_course_app_widget_info.xml",
+                "small_today_course_app_widget_info.xml")) {
+            val info = File(moduleDir, "src/main/res/xml/$infoName")
+            assertTrue("扫描目标跑偏了：找不到 $infoName", info.isFile)
+            val text = stripComments(info.readText())
+            assertTrue("$infoName 必须声明 previewImage（选择器静态预览的来源）",
+                    text.contains("android:previewImage="))
+            assertTrue("$infoName 不许声明 previewLayout：HyperOS 详情页会把它托管成真实" +
+                    "RemoteViews 并挂「打开本应用」的点击，选择器吃点击的老问题会因此回来",
+                    !text.contains("android:previewLayout"))
+        }
     }
 
     /**
-     * 剥掉行注释与块注释再比对。
+     * 剥掉行注释与块注释再比对（Kotlin 的 // 与 /\*\*，以及 XML 的 <!-- -->）。
      *
-     * 必须剥：生产代码的注释里**故意**写着这些反面写法（"以前这里挂了两处 setOnClickPendingIntent…"），
-     * 不剥就会拿说明文字把自己绊倒 —— 同一个坑 `ReminderTimelinessGuardTest` 已经踩过一次，
-     * 那里也是先剥注释再比对。
+     * 必须剥：生产代码的注释里**故意**写着这些反面写法（info XML 的说明整段在讲
+     * "为什么不声明 previewLayout"），不剥就会拿说明文字把自己绊倒 —— 同一个坑
+     * `ReminderTimelinessGuardTest` 已经踩过一次，那里也是先剥注释再比对。
      */
     private fun stripComments(source: String): String =
             source.replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
                     .replace(Regex("//[^\n]*"), "")
+                    .replace(Regex("<!--[\\s\\S]*?-->"), "")
 }

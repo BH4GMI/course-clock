@@ -1,6 +1,9 @@
 package courseclock.timetable.schedule
 
+import android.app.Dialog
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -45,8 +48,17 @@ open class CourseDetailFragment : BaseDialogFragment() {
                 ?: courses.indexOf(focus).coerceAtLeast(0)).coerceIn(0, (courses.size - 1).coerceAtLeast(0))
     }
 
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        // 课程详情是"居中卡片"，不是底部面板：普通 Dialog 的窗口默认 Gravity.CENTER、
+        // 自带遮罩。卡片外观由布局自己的 bg_course_detail_sheet 圆角背景绘制，
+        // 所以窗口底要抹透明，避免叠出系统默认的对话框底框。
+        return Dialog(requireContext()).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            setCanceledOnTouchOutside(true)
+        }
+    }
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        dialog?.requestWindowFeature(Window.FEATURE_NO_TITLE)
         return inflater.inflate(layoutId, container, false)
     }
 
@@ -117,14 +129,17 @@ open class CourseDetailFragment : BaseDialogFragment() {
 
     override fun onStart() {
         super.onStart()
-        // Cap the sheet instead of clipping long names, rooms or enlarged system fonts.
+        // 高度 = 内容实际高度（85% 屏高封顶，超大字体时由内部 ScrollView 兜底滚动）；
+        // 普通 Dialog 窗口默认居中，所以卡片自然停在屏幕中央、内容一次全见。
         val root = view ?: return
         val metrics = resources.displayMetrics
-        val width = metrics.widthPixels
-        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+        root.measure(View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val maxHeight = (metrics.heightPixels * 0.85f).toInt()
-        dialog?.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, minOf(root.measuredHeight, maxHeight))
+        dialog?.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, minOf(root.measuredHeight, maxHeight))
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
     }
 
     private fun selectCourse(index: Int) {

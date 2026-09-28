@@ -93,6 +93,9 @@ object CourseReminderScheduler {
     val NEXT_DAY_HOUR = 0
     val NEXT_DAY_MINUTE = 5
 
+    /** 常驻状态通知从每天 6:00 起才展示今日课程，今日课程全部结束后撤销，不预告以后的日子。 */
+    val ONGOING_START_HOUR = 6
+
     private val rescheduleLock = Any()
 
     fun changeTimeSource(context: Context, resetHistory: Boolean, change: () -> Unit) = synchronized(rescheduleLock) {
@@ -447,6 +450,16 @@ object CourseReminderScheduler {
 
     fun countdownText(minutesLeft: Long): String = "还有 $minutesLeft 分钟下课"
 
+    /**
+     * 按**时刻**算的下课倒计时文案（常驻通知用）：窗口内返回「还有 N 分钟下课」，窗口外 null。
+     *
+     * 窗口与取整和小组件的 [countdownMinutesLeft] 是同一套（[COUNTDOWN_WINDOW_MINUTES]、
+     * [remainingMinutes] 向上取整）—— 两边一旦分叉就会出现「卡片说还有 3 分钟、通知说正在上课」。
+     */
+    fun endCountdownText(endAt: Long, now: Long): String? =
+            remainingMinutes(endAt, now).takeIf { it in 1..COUNTDOWN_WINDOW_MINUTES.toLong() }
+                    ?.let { countdownText(it) }
+
     fun startCountdownMinutesLeft(startTime: String, now: Long): Long? {
         val startAt = reminderFreeze(startTime, startOfDayMillis(now), 0) ?: return null
         return remainingMinutes(startAt, now).takeIf { it > 0 }
@@ -480,6 +493,23 @@ object CourseReminderScheduler {
         val next = visible.firstOrNull() ?: return null
         return OngoingState(visible.filter { it.startAt == next.startAt }, false)
     }
+
+    /** 6:00 之前不展示常驻状态；传入的实例集合只需包含今日课程。 */
+    fun ongoingVisibleAt(now: Long): Boolean = Calendar.getInstance().run {
+        timeInMillis = now
+        get(Calendar.HOUR_OF_DAY) >= ONGOING_START_HOUR
+    }
+
+    fun todayOccurrencesOf(occurrences: List<Occurrence>, now: Long): List<Occurrence> {
+        val dayStart = startOfDayMillis(now)
+        val dayEnd = startOfDayAfter(dayStart, 1)
+        return occurrences.filter { it.startAt >= dayStart && it.startAt < dayEnd }
+    }
+
+    /** 常驻状态的取值规则：6:00 起展示、只算今日课程，今日课程全部结束后为 null。 */
+    fun todayOngoingState(occurrences: List<Occurrence>, now: Long,
+                          hidden: Set<String> = emptySet()): OngoingState? =
+            if (ongoingVisibleAt(now)) stateOf(todayOccurrencesOf(occurrences, now), now, hidden) else null
 
     fun occurrenceOf(course: CourseBean, times: CourseTimes, dayStart: Long): Occurrence? {
         val start = reminderFreeze(times.startOf(course), dayStart, 0) ?: return null
@@ -544,6 +574,26 @@ object CourseReminderScheduler {
         }
     }
 
+    /** 常驻状态只看今日课程；跨天展开（statusOccurrences）仍服务于 hideStatus 的隐藏记录清理。 */
+    private fun todayStatusOccurrences(context: Context, now: Long): List<Occurrence> {
+        val db = AppDatabase.getDatabase(context)
+        return db.runInTransaction(java.util.concurrent.Callable {
+            val table = defaultTableOrNull(context) ?: return@Callable emptyList<Occurrence>()
+            val times = CourseTimes.ofPreferred(context, db.timeDetailDao().getTimeListSync(table.timeTable),
+                    db.courseDao().getDetailOfTableSync(table.id))
+            val dayStart = startOfDayMillis(now)
+            val day = try {
+                dayOf(table.startDate, table.sundayFirst, dayStart)
+            } catch (e: ParseException) {
+                Log.w(TAG, "开学日期无效，无法计算今日课程状态", e)
+                return@Callable emptyList()
+            }
+            if (day.week !in 1..table.maxWeek) emptyList() else db.courseDao()
+                    .getCourseByDayOfTableSync(day.weekday, day.week, day.type, table.id)
+                    .filter { !it.notAttend }.mapNotNull { occurrenceOf(it, times, dayStart) }
+        })
+    }
+
     private fun statusOccurrences(context: Context, now: Long): List<Occurrence> {
         val db = AppDatabase.getDatabase(context)
         return db.runInTransaction(java.util.concurrent.Callable {
@@ -574,28 +624,32 @@ object CourseReminderScheduler {
         }
     }
 
-    fun hideStatus(context: Context, keys: Set<String>) {
+    fun hideStatus(context: Context, keys: Set<String>, now: Long = CourseClock.nowMillis()) {
         val preferences = context.getPrefer()
-        val liveKeys = statusOccurrences(context, CourseClock.nowMillis()).map { it.key }.toSet()
+        val liveKeys = statusOccurrences(context, now).map { it.key }.toSet()
         val hidden = (preferences.getStringSet(KEY_HIDDEN, emptySet()).orEmpty() + keys).intersect(liveKeys)
         preferences.edit().putStringSet(KEY_HIDDEN, hidden).apply()
-        refreshStatus(context)
+        refreshStatus(context, now)
     }
 
     fun dismissStatus(context: Context, keys: Set<String>, validUntil: Long, now: Long = CourseClock.nowMillis()) {
-        if (now < validUntil) hideStatus(context, keys) else refreshStatus(context)
+        if (now < validUntil) hideStatus(context, keys, now) else refreshStatus(context, now)
     }
 
-    fun refreshStatus(context: Context) {
+    fun refreshStatus(context: Context, now: Long = CourseClock.nowMillis()) {
         val manager = context.getSystemService(ALARM_SERVICE) as AlarmManager
-        val now = CourseClock.nowMillis()
-        val occurrences = if (ongoingEnabled(context) &&
-                CourseReminderNotifier.canPost(context, CourseReminderNotifier.ONGOING_CHANNEL_ID))
-            statusOccurrences(context, now) else emptyList()
-        val state = stateOf(occurrences, now, context.getPrefer().getStringSet(KEY_HIDDEN, emptySet()).orEmpty())
+        val ongoing = ongoingEnabled(context) &&
+                CourseReminderNotifier.canPost(context, CourseReminderNotifier.ONGOING_CHANNEL_ID)
+        val occurrences = if (ongoing) todayStatusOccurrences(context, now) else emptyList()
+        val state = todayOngoingState(occurrences, now,
+                context.getPrefer().getStringSet(KEY_HIDDEN, emptySet()).orEmpty())
         CourseReminderNotifier.refreshOngoing(context, now, state)
         // 边界独立保留唤醒闹钟；不能让非唤醒的文字刷新链负责续排，否则休眠会丢失开课切换。
-        val next = statusBoundaries(occurrences, now).firstOrNull()
+        // 6:00 是常驻状态的展示边界：即使今日课程全部结束，也要在次日 6:00 准点唤起重算。
+        val boundaries = if (ongoing)
+            statusBoundaries(occurrences, now) + nextTriggerMillisAt(now, ONGOING_START_HOUR)
+        else emptyList()
+        val next = boundaries.minOrNull()
         if (next == null) cancelAlarm(manager, statusPendingIntent(context, boundary = true))
         else setExact(manager, next, statusPendingIntent(context, boundary = true))
         val displayAt = statusDisplayAt(state, now)
@@ -616,7 +670,7 @@ object CourseReminderScheduler {
             CourseDetail(course.courseName.orEmpty(), course.room.orEmpty())
 
     fun currentOngoingState(context: Context, now: Long = CourseClock.nowMillis()): OngoingState? {
-        return stateOf(statusOccurrences(context, now), now,
+        return todayOngoingState(todayStatusOccurrences(context, now), now,
                 context.getPrefer().getStringSet(KEY_HIDDEN, emptySet()).orEmpty())
     }
 

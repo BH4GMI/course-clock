@@ -45,7 +45,16 @@ object CourseReminderNotifier {
 
     private fun storedEntries(context: Context, tag: String): List<ReminderEntry> {
         val encoded = activeStore(context).getString(tag, null) ?: return emptyList()
-        return Gson().fromJson(encoded, object : TypeToken<List<ReminderEntry>>() {}.type)
+        // 存储损坏（截断、字段/枚举随版本演化不兼容）时按不存在处理并整条清掉：
+        // 它挂在 reschedule 主链路上，坏数据留着会在每次重排的同一处再崩一次，
+        // 而 cancelAll 已经跑过——不清理等于提醒全灭。字面 "null" 由 ?: 兜成空表。
+        return try {
+            Gson().fromJson(encoded, object : TypeToken<List<ReminderEntry>>() {}.type) ?: emptyList()
+        } catch (e: Exception) {
+            Log.w("CourseReminder", "提醒存储已损坏，重置该条：$tag", e)
+            cancel(context, tag)
+            emptyList()
+        }
     }
 
     fun canPost(context: Context, channel: String): Boolean {
@@ -192,8 +201,13 @@ object CourseReminderNotifier {
         val detail = state.entries.joinToString("\n") {
             listOf(it.course.name, datedRange(it), it.course.room).filter(String::isNotBlank).joinToString(" · ")
         }
-        val statusText = if (state.inClass) state.status else
-            CourseReminderScheduler.notificationCountdownText(CourseReminderScheduler.remainingMinutes(state.transitionAt, now))
+        val statusText = when {
+            // 在课上且已进下课倒计时窗口：「还有 N 分钟下课」直接写进正文。
+            // 这句话以前只由时间栏的 Chronometer 表达（见 builder 尾部），用户读到的却是
+            // "通知时间"；现在正文把它说清楚，窗口外仍是「正在上课」。
+            state.inClass -> CourseReminderScheduler.endCountdownText(state.transitionAt, now) ?: state.status
+            else -> CourseReminderScheduler.notificationCountdownText(CourseReminderScheduler.remainingMinutes(state.transitionAt, now))
+        }
         val compact = listOf(statusText, datedRange(state.entries.first()), state.entries.first().course.room)
                 .filter { it.isNotBlank() }.joinToString(" · ")
         val builder = base(context, ONGOING_CHANNEL_ID).setContentTitle(state.title)
@@ -206,11 +220,14 @@ object CourseReminderNotifier {
                 .setDeleteIntent(hideIntent(CourseReminderScheduler.ACTION_DISMISS_STATUS))
                 .addAction(R.drawable.wakeup, "隐藏本次状态", hide)
                 .setTimeoutAfter(if (CourseClock.simulated) CourseClock.timeoutUntil(state.transitionAt) else state.transitionAt - now)
-                .setWhen(state.transitionAt).setShowWhen(true)
+                // 时间栏只表示"通知发出时刻"，**不再承载倒计时**（用户实测：setWhen(下课时刻) +
+                // ChronometerCountDown 挂在时间栏上，「7 分钟后」和「7 分钟前发的通知」长得
+                // 一模一样，容易误解）。倒计时写进正文（statusText），时间栏整体不显示 ——
+                // 状态通知是"进行中"，不是发生在某一刻的事件，本来就没有时间戳语义。
+                .setWhen(now).setShowWhen(false)
         if (CourseClock.simulated) {
-            builder.setShowWhen(false).setSubText("模拟时间 · 剩余 ${CourseReminderScheduler.remainingMinutes(state.transitionAt, now)} 分钟")
-        } else if (Build.VERSION.SDK_INT >= 24) builder.setUsesChronometer(true).setChronometerCountDown(true)
-        else builder.setShowWhen(false)
+            builder.setSubText("模拟时间 · 剩余 ${CourseReminderScheduler.remainingMinutes(state.transitionAt, now)} 分钟")
+        }
         val notification = AndroidLiveNotification.promote(context, builder.build(), state, now)
         manager.notify(ONGOING_NOTIFICATION_ID, notification)
     }

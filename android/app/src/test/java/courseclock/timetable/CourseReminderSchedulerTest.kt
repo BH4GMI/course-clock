@@ -723,6 +723,19 @@ class CourseReminderSchedulerTest {
         assertNull(CourseReminderScheduler.countdownMinutesLeft("14", at(2024, 2, 13, 14, 20)))
     }
 
+    @Test
+    fun endCountdownTextSharesTheWidgetWindowAndRoundsUp() {
+        // 按**时刻**算的同一条窗口（常驻通知用）：边界必须与 countdownMinutesLeft 逐条对齐，
+        // 否则会出现「卡片说还有 3 分钟、通知说正在上课」。14:40 下课。
+        val end = at(2024, 2, 13, 14, 40)
+        assertEquals("还有 20 分钟下课", CourseReminderScheduler.endCountdownText(end, at(2024, 2, 13, 14, 20)))
+        assertNull(CourseReminderScheduler.endCountdownText(end, at(2024, 2, 13, 14, 19, 59)))
+        assertEquals("还有 19 分钟下课", CourseReminderScheduler.endCountdownText(end, at(2024, 2, 13, 14, 21)))
+        assertEquals("还有 1 分钟下课", CourseReminderScheduler.endCountdownText(end, at(2024, 2, 13, 14, 39, 30)))
+        assertNull(CourseReminderScheduler.endCountdownText(end, at(2024, 2, 13, 14, 40)))
+        assertNull(CourseReminderScheduler.endCountdownText(end, at(2024, 2, 13, 14, 41)))
+    }
+
     @Test fun upcomingCountdownSwitchesFromDecimalHoursAtSixtyMinutes() {
         val boundary = at(2024, 2, 13, 12, 20)
         assertEquals(61L, CourseReminderScheduler.startCountdownMinutesLeft("13:20", boundary - 1))
@@ -815,5 +828,31 @@ class CourseReminderSchedulerTest {
                 listOf(countdownCourse, next), courseTimes, at(2024, 2, 13, 16, 30))
 
         assertNull(state)
+    }
+
+    @Test
+    fun todayOngoingStateWaitsUntilSixToAppear() {
+        val dayStart = CourseReminderScheduler.startOfDayMillis(at(2024, 2, 13, 12, 0))
+        val occurrences = listOfNotNull(
+                CourseReminderScheduler.occurrenceOf(countdownCourse, courseTimes, dayStart))
+        assertNull("6:00 之前不展示常驻状态",
+                CourseReminderScheduler.todayOngoingState(occurrences, at(2024, 2, 13, 5, 59)))
+        assertTrue("6:00 起开始展示今日课程",
+                CourseReminderScheduler.todayOngoingState(occurrences, at(2024, 2, 13, 6, 0)) != null)
+    }
+
+    @Test
+    fun todayOngoingStateCancelsAfterAllTodayClassesEvenIfTomorrowHasCourses() {
+        val today = CourseReminderScheduler.startOfDayMillis(at(2024, 2, 13, 12, 0))
+        val nextDay = CourseReminderScheduler.startOfDayAfter(today, 1)
+        val occurrences = listOfNotNull(
+                CourseReminderScheduler.occurrenceOf(countdownCourse, courseTimes, today),
+                CourseReminderScheduler.occurrenceOf(weekly(9, "次日课", 3, 8), courseTimes, nextDay))
+        assertEquals(at(2024, 2, 14, 15, 0), occurrences.last().startAt)
+        assertNull("今日课程（14:40 下课）全部结束后撤销，不预告次日",
+                CourseReminderScheduler.todayOngoingState(occurrences, at(2024, 2, 13, 23, 0)))
+        assertEquals("次日课程只在次日 6:00 后开始展示", "次日课",
+                CourseReminderScheduler.todayOngoingState(occurrences, at(2024, 2, 14, 7, 0))
+                        ?.entries?.single()?.course?.name)
     }
 }

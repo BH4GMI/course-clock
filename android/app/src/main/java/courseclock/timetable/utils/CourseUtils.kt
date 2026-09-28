@@ -27,7 +27,7 @@ object CourseUtils {
 
     fun courseBean2DetailBean(c: CourseBean): CourseDetailBean {
         return CourseDetailBean(
-                id = c.id, room = c.room, day = c.day, teacher = c.teacher,
+                id = c.id, room = c.room.orEmpty(), day = c.day, teacher = c.teacher,
                 startNode = c.startNode, step = c.step, startWeek = c.startWeek,
                 endWeek = c.endWeek, tableId = c.tableId, type = c.type
         )
@@ -37,7 +37,7 @@ object CourseUtils {
         val result = mutableListOf<CourseDetailBean>()
         Common.weekIntList2WeekBeanList(editBean.weekList.value!!).forEach {
             result.add(CourseDetailBean(
-                    id = editBean.id, room = editBean.room, teacher = editBean.teacher,
+                    id = editBean.id, room = editBean.room.orEmpty(), teacher = editBean.teacher,
                     day = editBean.time.value!!.day, startNode = editBean.time.value!!.startNode,
                     step = editBean.time.value!!.endNode - editBean.time.value!!.startNode + 1,
                     startWeek = it.start, endWeek = it.end, type = it.type,

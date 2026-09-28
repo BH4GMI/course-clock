@@ -77,6 +77,17 @@ class WebViewLoginFragment : BaseFragment() {
     private var suesProbeTick: Runnable? = null
 
     /**
+     * 遮罩的总看门狗。
+     *
+     * 遮罩盖上的那一刻起倒计时：期间没有任何一步把遮罩撤掉（页面卡住、导航停滞、脚本
+     * 停止上报），到点就整链降级交还手动——**接管状态绝不允许无限期停留**，否则用户
+     * 会被锁在一个点不动也不报错的页面上。每次 [suesShowMask] 重新起表，[suesHideMask]
+     * 撤销；滑块分支自己的 20 秒放弃（[SUES_CAPTCHA_ARMED_TIMEOUT_MS]）早于本值，
+     * 走那条更快的路径。
+     */
+    private var suesMaskWatchdog: Runnable? = null
+
+    /**
      * 滑块验证码自动验证：本份文档已自动拖过的次数，与最后处理过的验证码身份。
      *
      * 计数只在主线程改（[InJavaScriptLocalObj.suesCaptcha] 切回主线程后才动它），
@@ -378,10 +389,24 @@ class WebViewLoginFragment : BaseFragment() {
         val views = _binding ?: return
         views.tvAutoMaskText.text = text
         views.llAutoMask.visibility = View.VISIBLE
+        // 总看门狗起表：到点仍在遮罩里说明流程已停滞，按超时降级（见 [suesMaskWatchdog]）。
+        suesCancelMaskWatchdog()
+        val tick = Runnable {
+            suesMaskWatchdog = null
+            if (!suesAutoDone) suesDegrade("自动导入长时间没有进展，已交还手动，请稍后自行重试")
+        }
+        suesMaskWatchdog = tick
+        views.wvCourse.postDelayed(tick, SUES_MASK_TIMEOUT_MS)
     }
 
     private fun suesHideMask() {
+        suesCancelMaskWatchdog()
         _binding?.llAutoMask?.visibility = View.GONE
+    }
+
+    private fun suesCancelMaskWatchdog() {
+        suesMaskWatchdog?.let { _binding?.wvCourse?.removeCallbacks(it) }
+        suesMaskWatchdog = null
     }
 
     private fun suesCancelArmedTick() {
@@ -669,6 +694,7 @@ class WebViewLoginFragment : BaseFragment() {
         suesProbeTick?.let { binding.wvCourse.removeCallbacks(it) }
         suesProbeTick = null
         suesCancelArmedTick()
+        suesCancelMaskWatchdog()
         binding.wvCourse.evaluateJavascript(SUES_CAPTCHA_STOP_JS, null)
         binding.wvCourse.webViewClient = WebViewClient()
         binding.wvCourse.webChromeClient = WebChromeClient()
@@ -753,6 +779,14 @@ class WebViewLoginFragment : BaseFragment() {
 
         /** 接管之后等滑块出现的上限。超过就放弃，别把人关在一个转不完的遮罩里。 */
         internal const val SUES_CAPTCHA_ARMED_TIMEOUT_MS = 20_000L
+
+        /**
+         * 遮罩停留的总上限，覆盖所有接管路径（导航停滞、脚本停止上报等）。
+         *
+         * 取 60 秒：WebVPN 经代理转发时页面加载普遍偏慢，取短了会把慢而正常的导入误杀；
+         * 滑块分支的 20 秒放弃仍先于它生效。
+         */
+        internal const val SUES_MASK_TIMEOUT_MS = 60_000L
 
         /**
          * 滑块验证码的页面侧监视器。
