@@ -98,11 +98,13 @@ object SuesSliderSolver {
         if (count == 0) return emptyList()
         val normT = Math.sqrt(sumSq.toDouble())
 
-        // 变体 B：int 累加 + byte 平面。num/den 上界 ≈ 2332×3×255² < 2^31，不会溢出。
+        // 变体 B：long 累加 + byte 平面。num/den 每项 ≤ 3×255²，但项数随掩码面积走
+        // （验证码改版成大拼图时轻易上万项），int 累加会回绕成垃圾分数——自动求解
+        // 就静默失效了。long 的余量是 int 的 2^32 倍，覆盖任何现实图像。
         val scores = DoubleArray(xMax + 1)
         for (x in 0..xMax) {
-            var num = 0
-            var den = 0
+            var num = 0L
+            var den = 0L
             for (k in 0 until count) {
                 val i = off[k] + x
                 val ir = bg.r[i].toInt() and 0xFF

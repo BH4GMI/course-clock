@@ -88,7 +88,7 @@ class ImportFileRobustnessTest {
         registerDisplayName(uri, "我的课表.wakeup_schedule")
 
         assertTrue("显示名才是文件名时被误拒：这正是分享导入被拦下的原因",
-                viewModel.looksLikeWakeupSchedule(uri))
+                runBlocking { viewModel.looksLikeWakeupSchedule(uri) })
     }
 
     /** 反向：显示名明显不是课表备份时，入口要拦住（不能一律放行到解析阶段）。 */
@@ -97,7 +97,8 @@ class ImportFileRobustnessTest {
         val uri = Uri.parse("content://downloads/document/5678")
         registerDisplayName(uri, "简历.pdf")
 
-        assertFalse("无关文件不该走进导入流程", viewModel.looksLikeWakeupSchedule(uri))
+        assertFalse("无关文件不该走进导入流程",
+                runBlocking { viewModel.looksLikeWakeupSchedule(uri) })
     }
 
     /** 给这个 authority 挂一个只回答 DISPLAY_NAME 的提供方，模拟 SAF 的下载提供方。 */
@@ -135,7 +136,7 @@ class ImportFileRobustnessTest {
     @Test
     fun file路径不含课表文件名时入口直接判否() {
         assertFalse("file:// 的文件名就是 path，不能因为拿不到显示名就放行",
-                viewModel.looksLikeWakeupSchedule(Uri.parse("file:///sdcard/Download/foo.txt")))
+                runBlocking { viewModel.looksLikeWakeupSchedule(Uri.parse("file:///sdcard/Download/foo.txt")) })
     }
 
     /** 打不开的文件要给**人话**，不能把 `open failed: ENOENT` 这类系统原文甩给用户。 */

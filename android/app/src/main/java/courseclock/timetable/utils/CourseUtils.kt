@@ -150,8 +150,10 @@ object CourseUtils {
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         val time1 = cal.timeInMillis
-        // 两侧都已是周首日，差恒为 7 的倍数，不需要任何负数特判。
-        return ((time2 - time1) / (1000 * 3600 * 24)).toInt()
+        // 两侧都已是周首日，差恒为 7 的倍数，不需要任何负数特判。除法取**四舍五入**而不是
+        // 截断：夏令时地区的周首日之差是 7 天 ± 1 小时，截断会把 7d−1h 算成 6 天，整个
+        // 夏令时后的那一周都错一周（中国无夏令时，这条是给出国设备的）。
+        return Math.round((time2 - time1) / (1000.0 * 3600 * 24)).toInt()
     }
 
     /**

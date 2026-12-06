@@ -86,10 +86,17 @@ class AddCourseActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDia
         } else if (viewModel.editList.isEmpty() || viewModel.baseBean.id != courseId) {
             launch {
                 val detailList = viewModel.initData(courseId, viewModel.tableId)
+                val courseBaseBean = viewModel.initBaseData(courseId)
+                // 课程在别的入口被删掉（编辑页与课程管理页来回切）时基表行已不存在，
+                // 继续填 baseBean 只会在保存时撞外键；说明情况并退出编辑。
+                if (courseBaseBean == null) {
+                    Toasty.error(this@AddCourseActivity, "这门课已经被删除了").show()
+                    finish()
+                    return@launch
+                }
                 detailList.forEach {
                     viewModel.editList.add(CourseUtils.detailBean2EditBean(it))
                 }
-                val courseBaseBean = viewModel.initBaseData(courseId)
                 viewModel.baseBean.id = courseBaseBean.id
                 viewModel.baseBean.color = courseBaseBean.color
                 viewModel.baseBean.courseName = courseBaseBean.courseName

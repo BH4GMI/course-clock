@@ -3,6 +3,7 @@ package courseclock.timetable.schedule_import
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.ByteArrayOutputStream
@@ -66,29 +67,37 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun importFromSues(rawJson: String): SuesImportResult {
         val data = SuesEamsImporter.parse(rawJson)
 
-        val timeTableId = timeTableDao.getMaxId() + 1
-        val timeDetails = data.timeDetails
-        timeDetails.forEach { it.timeTable = timeTableId }
-        val tableId = getNewId()
-        val courseBaseList = data.courseBaseList
-        val courseDetailList = data.courseDetailList
-        courseBaseList.forEach { it.tableId = tableId }
-        courseDetailList.forEach { it.tableId = tableId }
+        // 整个导入是**一个事务**：调用方挂在 Activity 的 whenStarted 协程里，按 Home/息屏
+        // 会在挂起点之间把协程取消；四步写库（时间表→节次→课表→课程）分开的话，取消落在
+        // 中间就留下"孤儿时间表 + 默认表未切换"的半截状态。事务要么全成、要么全无。
+        // getMaxId 的手工主键分配也因此进了同一临界区，两次并发导入不会再拿到同一个 id。
+        return dataBase.withTransaction {
+            val timeTableId = timeTableDao.getMaxId() + 1
+            val timeDetails = data.timeDetails
+            timeDetails.forEach { it.timeTable = timeTableId }
+            val tableId = getNewId()
+            val courseBaseList = data.courseBaseList
+            val courseDetailList = data.courseDetailList
+            courseBaseList.forEach { it.tableId = tableId }
+            courseDetailList.forEach { it.tableId = tableId }
 
-        timeTableDao.insertTimeTable(TimeTableBean(id = timeTableId, name = data.timeTableName))
-        timeDetailDao.insertTimeList(timeDetails)
-        insertTableAsDefault(TableBean(
-                id = tableId,
-                tableName = data.tableName,
-                nodes = data.nodes,
-                timeTable = timeTableId,
-                startDate = data.startDate,
-                maxWeek = data.maxWeek
-        ))
-        courseDao.insertCourses(courseBaseList, courseDetailList)
-        return SuesImportResult(
-                courseCount = courseBaseList.size,
-                coursesWithoutSchedule = data.coursesWithoutSchedule)
+            timeTableDao.insertTimeTable(TimeTableBean(id = timeTableId, name = data.timeTableName))
+            timeDetailDao.insertTimeList(timeDetails)
+            insertTableAsDefault(TableBean(
+                    id = tableId,
+                    tableName = data.tableName,
+                    // 教务接口也是外部输入：节次与周次同样钳到上限，防止异常数据把界面循环撑爆
+                    //（口径与 importFromFile 一致）。
+                    nodes = data.nodes.coerceIn(1, MAX_TABLE_NODES),
+                    timeTable = timeTableId,
+                    startDate = data.startDate,
+                    maxWeek = data.maxWeek.coerceIn(1, MAX_TABLE_WEEKS)
+            ))
+            courseDao.insertCourses(courseBaseList, courseDetailList)
+            SuesImportResult(
+                    courseCount = courseBaseList.size,
+                    coursesWithoutSchedule = data.coursesWithoutSchedule)
+        }
     }
 
     suspend fun getNewId(): Int {
@@ -127,10 +136,18 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         // `c.color.isEmpty()`、`times.startOfNode(...)` 拼 SQL 等），所以 null 只允许存在到
         // 这一步为止：入库前统一收敛成空串/默认分组，之后整条链路都只见到非空值。
         // 经可空局部量读一次再判断——直接对非空字段判空会被编译器当成恒假。
+        // 节次时间缺失归一成 00:00 占位行：那是全工程"没有真实作息"的既定形状，
+        // 比 null 深入到 CourseReminderScheduler.minutesOfDay 才炸成 NPE 好得多。
         timeDetails.forEach { detail ->
             val group: String? = detail.timeGroup
             if (group == null) detail.timeGroup = CourseTimes.DEFAULT_GROUP
+            val start: String? = detail.startTime
+            if (start == null) detail.startTime = PLACEHOLDER_TIME
+            val end: String? = detail.endTime
+            if (end == null) detail.endTime = PLACEHOLDER_TIME
         }
+        val timeTableName: String? = timeTable.name
+        if (timeTableName == null) timeTable.name = "分享"
         courseDetailList.forEach { detail ->
             val group: String? = detail.timeGroup
             if (group == null) detail.timeGroup = CourseTimes.DEFAULT_GROUP
@@ -145,30 +162,38 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             val color: String? = base.color
             if (color == null) base.color = ""
         }
+        // 分享文件是外部输入，maxWeek / nodes 不设上限的话，一个天文数字能让首页
+        // 按"每周一枚按钮"循环上亿次（1..maxWeek）。真实课表不超过 30 周 / 30 节，
+        // 钳制到这条线的 3 倍，既不误伤任何合法文件，也不给恶意构造留面。
+        table.maxWeek = table.maxWeek.coerceIn(1, MAX_TABLE_WEEKS)
+        table.nodes = table.nodes.coerceIn(1, MAX_TABLE_NODES)
         val timeTableId = timeTableDao.getMaxId() + 1
-        timeTable.id = timeTableId
-        timeTable.name = "分享_" + timeTable.name
-        // 老版本导出的文件里，默认分组是把三套上午时段合并写成的，同一节次会带好几行时间。
-        // 时间轴按节次查时间，多行会让它不知道取哪一个；先收拾成每节一行再入库。
-        val cleanedTimeDetails = normalizeDefaultTimeDetails(timeDetails)
-        cleanedTimeDetails.forEach {
-            it.timeTable = timeTableId
+        // 写库段同 importFromSues：一个事务兜住取消与崩溃，不留半截导入。
+        dataBase.withTransaction {
+            timeTable.id = timeTableId
+            timeTable.name = "分享_" + timeTable.name
+            // 老版本导出的文件里，默认分组是把三套上午时段合并写成的，同一节次会带好几行时间。
+            // 时间轴按节次查时间，多行会让它不知道取哪一个；先收拾成每节一行再入库。
+            val cleanedTimeDetails = normalizeDefaultTimeDetails(timeDetails)
+            cleanedTimeDetails.forEach {
+                it.timeTable = timeTableId
+            }
+            val tableId = getNewId()
+            table.background = ""
+            table.id = tableId
+            table.timeTable = timeTableId
+            table.type = 0
+            courseBaseList.forEach {
+                it.tableId = tableId
+            }
+            courseDetailList.forEach {
+                it.tableId = tableId
+            }
+            timeTableDao.insertTimeTable(timeTable)
+            timeDetailDao.insertTimeList(cleanedTimeDetails)
+            insertTableAsDefault(table)
+            courseDao.insertCourses(courseBaseList, courseDetailList)
         }
-        val tableId = getNewId()
-        table.background = ""
-        table.id = tableId
-        table.timeTable = timeTableId
-        table.type = 0
-        courseBaseList.forEach {
-            it.tableId = tableId
-        }
-        courseDetailList.forEach {
-            it.tableId = tableId
-        }
-        timeTableDao.insertTimeTable(timeTable)
-        timeDetailDao.insertTimeList(cleanedTimeDetails)
-        insertTableAsDefault(table)
-        courseDao.insertCourses(courseBaseList, courseDetailList)
     }
 
     /**
@@ -180,8 +205,11 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      *
      * **入口（LoginWebActivity）直接复用这一个函数**：这条判定以前在 Activity 里被抄了
      * 一份"只看 path"的版本，于是同一个文件在入口被拒、导入器却认为它是合法的。
+     *
+     * suspend 且显示名查询在 IO 上：`contentResolver.query` 是打到任意 DocumentsProvider
+     * 的 binder 调用，云盘类提供方可能很慢，不能占着主线程（入口判定和导入都在协程里）。
      */
-    internal fun looksLikeWakeupSchedule(uri: Uri): Boolean {
+    internal suspend fun looksLikeWakeupSchedule(uri: Uri): Boolean {
         val path = uri.path ?: ""
         if (path.contains("wakeup_schedule")) return true
         // `file://` 的 path 就是**真实文件名**，所以它不含 wakeup_schedule 时可以直接断定
@@ -191,15 +219,17 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         // 只有 SAF 的 content:// 才需要退回显示名：它的 path 长这样 `/document/1234`，
         // 文件名不在里面。
         if (uri.scheme == "file") return false
-        val displayName = try {
-            getApplication<App>().contentResolver.query(
-                    uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { cursor ->
-                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
-                    }
-        } catch (e: Exception) {
-            null
+        val displayName = withContext(Dispatchers.IO) {
+            try {
+                getApplication<App>().contentResolver.query(
+                        uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor ->
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                        }
+            } catch (e: Exception) {
+                null
+            }
         }
         // 显示名也拿不到时放宽（返回 true），交给解析阶段报错——那边对坏数据有明确文案，
         // 比在这里错杀合法文件好。
@@ -253,6 +283,14 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     private companion object {
         /** 分享文件的字节上限：仓库里的真实导出夹具约 9 KB，这里留了约 110 倍余量。 */
         const val MAX_SCHEDULE_BYTES = 1024 * 1024
+
+        /** 缺失的节次时间归一成的占位形状（与默认时间表 12~30 节一致）。 */
+        const val PLACEHOLDER_TIME = "00:00"
+
+        /** 外部课表文件的周次 / 节数上限：真实数据 ≤30，给到 3 倍仍不误伤任何合法文件。 */
+        const val MAX_TABLE_WEEKS = 90
+
+        const val MAX_TABLE_NODES = 90
     }
 
 }

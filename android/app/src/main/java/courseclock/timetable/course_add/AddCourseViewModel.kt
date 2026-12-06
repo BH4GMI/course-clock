@@ -112,7 +112,8 @@ class AddCourseViewModel(application: Application) : AndroidViewModel(applicatio
         return courseDao.getLastIdOfTable(tableId)
     }
 
-    suspend fun initBaseData(id: Int): CourseBaseBean {
+    /** 课程基表行；课程已被并发删掉（课程管理与编辑页之间来回切）时为 null，调用方要接住。 */
+    suspend fun initBaseData(id: Int): CourseBaseBean? {
         return courseDao.getCourseByIdOfTable(id, tableId)
     }
 

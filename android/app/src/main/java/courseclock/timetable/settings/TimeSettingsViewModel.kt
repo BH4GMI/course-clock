@@ -3,6 +3,7 @@ package courseclock.timetable.settings
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
+import androidx.room.withTransaction
 import courseclock.timetable.AppDatabase
 import courseclock.timetable.bean.TableBean
 import courseclock.timetable.bean.TimeDetailBean
@@ -65,13 +66,17 @@ class TimeSettingsViewModel(application: Application) : AndroidViewModel(applica
     }
 
     suspend fun deleteTimeTable(timeTableBean: TimeTableBean) {
-        // 外键是 SET_DEFAULT：删一张被引用的时间表不会报错，只会把引用它的课表静默改指
-        // 默认时间表（上课时间全变）。保护必须在删除入口做，UI 的 catch 拦不住不抛的错。
-        val usedBy = tableDao.countTablesUsingTimeTable(timeTableBean.id)
-        if (usedBy > 0) {
-            throw Exception("该时间表正被 $usedBy 张课表使用，请先在课表设置里改用其他时间表")
+        // `timeTable` 列没有 SQL 默认值，外键的 SET DEFAULT 实际行为是：删掉一张仍被引用的
+        // 时间表会抛 NOT NULL 约束异常，而不是静默改指默认时间表。所以保护必须在删除入口做，
+        // 且**与删除同事务**：count 与 delete 分开的话，两步之间另一张课表切到这张时间表，
+        // 守卫就放过了一个实际删不得的目标。
+        dataBase.withTransaction {
+            val usedBy = tableDao.countTablesUsingTimeTable(timeTableBean.id)
+            if (usedBy > 0) {
+                throw Exception("该时间表正被 $usedBy 张课表使用，请先在课表设置里改用其他时间表")
+            }
+            timeTableDao.deleteTimeTable(timeTableBean)
         }
-        timeTableDao.deleteTimeTable(timeTableBean)
     }
 
     fun getTimeTableList(): LiveData<List<TimeTableBean>> {

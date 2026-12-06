@@ -358,7 +358,17 @@ object SuesEamsImporter {
             val notAttend = lessonId in notAttendIds
             val retake = lessonId in retakeIds
             for (text in lessonEntries(lesson)) {
-                parsed.add(LessonEntry(lessonId, name, notAttend, retake, parseEntry(text)))
+                // 单条排课文本解析失败只跳过这一条，不掀掉整份导入：学校侧改一个字段
+                // （多个「第」前缀、新的星期写法、未见的格式变体）时，"一门课都进不来"
+                // 比"少一门课"糟得多。跳过的课名落不进基表，会自然出现在
+                // coursesWithoutSchedule 里，用户能看到少了哪门；日志留给格式排查。
+                val entry = try {
+                    parseEntry(text)
+                } catch (e: Exception) {
+                    android.util.Log.w("SuesEamsImporter", "跳过无法解析的排课文本：$text", e)
+                    continue
+                }
+                parsed.add(LessonEntry(lessonId, name, notAttend, retake, entry))
             }
         }
         return parsed
@@ -637,7 +647,8 @@ object SuesEamsImporter {
         // 键是 (课名, 是否免听)：同名课若免听状态不同必须拆成两条基表，
         // 否则后到的那条会把免听标记悄悄丢掉（或错误地盖到正常课上）。
         val baseIdByName = LinkedHashMap<String, Int>()
-        val baseIdByCourseName = LinkedHashMap<String, Int>()
+        // 课名 → 它名下**全部**基表 id（同名课免听/正常拆行时不止一条）。
+        val baseIdsByCourseName = LinkedHashMap<String, LinkedHashSet<Int>>()
         val rows = LinkedHashMap<String, DetailRow>()
 
         for (item in parsed) {
@@ -657,9 +668,10 @@ object SuesEamsImporter {
                 // 显式返回下标：add 的返回值是 Boolean，块尾求值会得到错误的类型。
                 id
             }
-            if (!baseIdByCourseName.containsKey(item.name)) {
-                baseIdByCourseName[item.name] = baseId
-            }
+            // 同名课程可能有多条基表（免听/正常拆行）：课名要能映射到**全部**基表，
+            // 后面"这门课排上了没有"按"任意一条基表有安排"判定。只记第一条的话，
+            // 恰好第一条没有安排（如免听行）就会把整门课误报成"还没有排上课时间"。
+            baseIdsByCourseName.getOrPut(item.name) { LinkedHashSet() }.add(baseId)
 
             for (segment in weekSegments(item.entry.weeks)) {
                 val startWeek = segment[0]
@@ -701,12 +713,12 @@ object SuesEamsImporter {
                 courseDetailList = rows.values.map { it.toBean() },
                 // "一条安排都没有"按**最终有没有落到详情行**判断，而不是"有没有排课文本"：
                 // 「3~3(双)周」这类文本解析得出来、但展开后一周都不剩，同样不会出现在课表里。
-                // 判据收在最后一步，两种情形一条不漏。同名课程只要有一次安排就算排上了。
+                // 判据收在最后一步，两种情形一条不漏。同名课程（免听/正常拆成多条基表）
+                // 只要**任意一条**基表有安排就算排上了。
                 coursesWithoutSchedule = run {
                     val scheduled = rows.values.map { it.id }.toSet()
                     allLessonNames.filter { name ->
-                        val baseId = baseIdByCourseName[name]
-                        baseId == null || baseId !in scheduled
+                        baseIdsByCourseName[name]?.none { it in scheduled } ?: true
                     }
                 }
         )

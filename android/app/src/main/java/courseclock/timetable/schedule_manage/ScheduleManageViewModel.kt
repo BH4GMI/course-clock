@@ -45,6 +45,9 @@ class ScheduleManageViewModel(application: Application) : AndroidViewModel(appli
     }
 
     suspend fun addBlankTable(tableName: String): Long {
+        // TableBean 构造默认 timeTable=1：默认时间表被删干净后（下次冷启动补种前）新建课表
+        // 会撞外键违约。initDefaultData 幂等，缺 id=1 时补种（与 ScheduleViewModel 同一口径）。
+        courseclock.timetable.utils.UpdateUtils.initDefaultData(getApplication())
         // 与首页的「新建课表」共用同一条不变量：库里一张表都没有时，新建的这张成为默认表。
         return tableDao.insertTableAsDefaultIfNone(TableBean(id = 0, tableName = tableName)).toLong()
     }

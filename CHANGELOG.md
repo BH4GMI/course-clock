@@ -2,6 +2,23 @@
 
 本项目是单校定制的 fork，版本从 1.0 起算，不继承上游的编号。
 
+## 1.2.2
+
+- **小组件功耗与刷新调度优化**：
+  - 息屏状态下（`!PowerManager.isInteractive`）跳过纯显示倒计时刷新，避免无意义唤醒与位图重绘，同时继续排程下一次倒计时闹钟；三个小组件 `updatePeriodMillis` 统一调整为 12 小时（`43200000`）。
+  - `CourseReminderScheduler.cancelAll` 改用持久化计数（`last_reminder_count_*`），仅取消上次实际登记的 requestCode，消除每次重排固定 500 次 Binder IPC。
+  - `CourseReminderScheduler` 新增 `EXTRA_REFRESH_ALL` 与 `rescheduleIfStale` 定向刷新，移除周视图 `onUpdate` 中的冗余默认数据初始化。
+- **小组件健壮性与内存优化**：
+  - `TodayColorfulService` 与 `ScheduleAppWidgetService` 引入不可变 `@Volatile` 快照及 `ThreadLocal` 渲染快照，消除 `onDataSetChanged` / `getViewAt` 并发竞态；`emptyCardSizePx` 改用 `cloneInContext` 避免共享 `LayoutInflater` 的 `mConstructorArgs` 竞争。
+  - `SizeCache` 纳入字号缩放与屏幕密度并跨数据刷新复用；`timelineRow` 改为按需懒创建；`ViewUtils.getViewBitmap` 与小组件位图渲染钳位最小尺寸 `>= 1` 并按 `4096px` / `16 MB` 上限缩放；负课程 ID 取模改用 `Math.floorMod` 并补齐异常兜底。
+  - `AppWidgetUtils` 以 `AppWidgetManager.getAppWidgetIds` 为准清理失效绑定记录，并调整为先 `updateAppWidget` 再 `notifyAppWidgetViewDataChanged`。
+- **课表导入、编辑与通知健壮性**：
+  - `ImportViewModel` 将 SUES 导入四步写库收进同一 Room 事务并钳位节次/周次上限；`SuesEamsImporter` 单条排课解析失败仅跳过该条而不中断整份导入，修复同名多基表课程的未排课判定；`WebViewLoginFragment` 校验 `showSuesData` 来源页面；`SuesSliderSolver` 累加变量改用 `Long` 防止大掩码溢出。
+  - `AddCourseActivity` / `CourseDao` / `ScheduleManageViewModel` / `TimeSettingsViewModel` 补齐并发删课空保护、默认时间表补种与同事务删除引用检查；`CourseNotificationSettings` 读到损坏枚举值时安全退回 `OFF`；`CourseUtils` 周首日差值改用四舍五入以兼容夏令时。
+- **测试与预览**：新增 `DayWidgetWeekParityTest`，更新小组件选择器预览图。
+
+兼容说明：`minSdk 21` / `targetSdk 29` 不变；`versionCode` 升至 5。与 1.0 / 1.1 / 1.2 / 1.2.1 同一签名证书，可直接覆盖升级。
+
 ## 1.2.1
 
 - **崩溃修复（release 包）**：Gson 由 2.8.6 升至 2.13.1。release 包经 R8 压缩后，提醒存储的

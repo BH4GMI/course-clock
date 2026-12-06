@@ -25,6 +25,7 @@ import courseclock.timetable.schedule_appwidget.ScheduleAppWidgetService
 import courseclock.timetable.today_appwidget.SmallTodayCourseAppWidget
 import courseclock.timetable.today_appwidget.TodayColorfulService
 import courseclock.timetable.today_appwidget.TodayCourseAppWidget
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,8 +39,16 @@ import java.util.Locale
  * 进程级 fire-and-forget 作用域：不随任何界面生命周期取消（提醒重排这类"进程活着就要跑完"
  * 的后台活不能挂在 Activity 的 scope 上）。收口成一处而不是各处裸起
  * `CoroutineScope`/`GlobalScope`，崩溃日志才能归因到同一来源。
+ *
+ * 挂了 [CoroutineExceptionHandler]：这个作用域里跑的全是"失败也只该记日志"的活（启动重排、
+ * 种子数据、小部件刷新、goAsync 收尾）。没有 handler 的话，任何一处抛异常（比如磁盘满导致
+ * 的 SQLiteException）都是未捕获协程异常，直接把进程带走——而调用点（Application.onCreate、
+ * 广播 onReceive）根本没有能接住它的调用栈。失败记成错误日志，下次触发自然会重试。
  */
-val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+val appScope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, throwable ->
+            android.util.Log.e("AppScope", "后台任务失败（已记录，进程继续）", throwable)
+        })
 
 /**
  * 日视图的两个 provider：4×2「当天课程」与 2×2「当天课程（小）」。
@@ -70,7 +79,8 @@ fun BroadcastReceiver.goAsync(
         try {
             block()
         } finally {
-            // Always call finish(), even if the coroutineScope was cancelled
+            // 只要协程体开跑过，finish() 在正常/异常两条路上都会执行（appScope 进程级存在、
+            // 不会被取消，所以"排上了却没 finish"只剩进程死亡一种可能，那种情况广播也无所谓了）。
             result.finish()
         }
     }
@@ -124,13 +134,18 @@ object AppWidgetUtils {
     suspend fun refreshScheduleWidgets(context: Context) {
         val dataBase = AppDatabase.getDatabase(context)
         val manager = AppWidgetManager.getInstance(context)
+        val activeIds = manager.getAppWidgetIds(ComponentName(context, ScheduleAppWidget::class.java))
         val configured = dataBase.appWidgetDao().getWidgetsByTypes(0, 0).associateBy { it.id }
-        val ids = LinkedHashSet<Int>(configured.keys)
-        ids.addAll(manager.getAppWidgetIds(ComponentName(context, ScheduleAppWidget::class.java)).toList())
-        if (ids.isEmpty()) return
+        val activeSet = activeIds.toSet()
+        for (staleId in configured.keys) {
+            if (staleId !in activeSet) {
+                dataBase.appWidgetDao().deleteAppWidget(staleId)
+            }
+        }
+        if (activeIds.isEmpty()) return
 
         val defaultTable = dataBase.tableDao().getDefaultTable()
-        for (id in ids) {
+        for (id in activeIds) {
             val table = resolveScheduleTable(dataBase, configured[id]?.info, defaultTable)
             refreshScheduleWidget(context, manager, id, table)
         }
@@ -178,18 +193,21 @@ object AppWidgetUtils {
      * "在看哪一天"登记）：右上角箭头删除后，"看明天"这个状态不存在了。
      */
     suspend fun refreshTodayWidgets(context: Context, widgetId: Int? = null) {
-        val dataBase = AppDatabase.getDatabase(context)
         val manager = AppWidgetManager.getInstance(context)
         // 实例清单同样以平台为准（见 refreshAllWidgets）。**两个日视图 provider 都要枚举**：
         // 2×2「当天课程（小）」是独立的 provider（桌面按 provider 决定默认格数，见其 info 的注释），
         // 漏掉一个就会出现"改了课表只有大的那个刷新、小的还挂着旧课"。
-        val ids = LinkedHashSet<Int>(dataBase.appWidgetDao().getWidgetsByTypes(0, 1).map { it.id })
+        val ids = LinkedHashSet<Int>()
         for (provider in DAY_WIDGET_PROVIDERS) {
             ids.addAll(manager.getAppWidgetIds(ComponentName(context, provider)).toList())
         }
+        if (ids.isEmpty()) return
+        if (widgetId != null && widgetId !in ids) return
+        val now = CourseClock.nowMillis()
+        val dayContent = TodayColorfulService.loadDay(context, now)
         for (id in ids) {
             if (widgetId == null || id == widgetId) {
-                refreshTodayWidget(context, manager, id)
+                refreshTodayWidget(context, manager, id, now, dayContent)
             }
         }
     }
@@ -198,7 +216,8 @@ object AppWidgetUtils {
         val mRemoteViews = RemoteViews(context.packageName, R.layout.schedule_app_widget)
         WidgetTheme.color(mRemoteViews, context, R.id.tv_date, "setTextColor", R.color.widget_panel_text)
         WidgetTheme.color(mRemoteViews, context, R.id.tv_week, "setTextColor", R.color.widget_panel_text_secondary)
-        mRemoteViews.setTextViewText(R.id.tv_date, CourseUtils.getTodayDate())
+        val date = CourseUtils.getTodayDate()
+        mRemoteViews.setTextViewText(R.id.tv_date, date)
         if (tableBean == null) {
             mRemoteViews.setTextViewText(R.id.tv_week, context.getString(R.string.table_missing))
             mRemoteViews.setViewVisibility(R.id.weekName, View.GONE)
@@ -209,19 +228,16 @@ object AppWidgetUtils {
         mRemoteViews.setViewVisibility(R.id.weekName, View.VISIBLE)
         mRemoteViews.setViewVisibility(R.id.lv_schedule, View.VISIBLE)
         // 表头文字必须跟底板主题（widget_panel_text），不能用 TableBean.widgetTextColor
-        var week = safeCountWeek(tableBean.startDate, tableBean.sundayFirst)
-        val date = CourseUtils.getTodayDate()
+        val rawWeek = safeCountWeek(tableBean.startDate, tableBean.sundayFirst)
+        var week = rawWeek
         val weekDay = CourseUtils.getWeekday()
         mRemoteViews.setTextViewTextSize(R.id.tv_date, TypedValue.COMPLEX_UNIT_SP, tableBean.widgetItemTextSize.toFloat() + 2)
         mRemoteViews.setTextViewTextSize(R.id.tv_week, TypedValue.COMPLEX_UNIT_SP, tableBean.widgetItemTextSize.toFloat())
-        mRemoteViews.setTextViewText(R.id.tv_date, date)
-        if (tableBean.tableName.isEmpty()) {
-            tableBean.tableName = "我的课表"
-        }
+        val displayTableName = tableBean.tableName.ifEmpty { "我的课表" }
         if (week > 0) {
-            mRemoteViews.setTextViewText(R.id.tv_week, "${tableBean.tableName} | 第${week}周    $weekDay")
+            mRemoteViews.setTextViewText(R.id.tv_week, "$displayTableName | 第${week}周    $weekDay")
         } else {
-            mRemoteViews.setTextViewText(R.id.tv_week, "${tableBean.tableName} | 还没有开学哦")
+            mRemoteViews.setTextViewText(R.id.tv_week, "$displayTableName | 还没有开学哦")
             week = 1
         }
 
@@ -245,12 +261,11 @@ object AppWidgetUtils {
         }
 
         val weekDate = CourseUtils.getDateStringFromWeek(
-                maxOf(safeCountWeek(tableBean.startDate, tableBean.sundayFirst), 1),
+                maxOf(rawWeek, 1),
                 week, tableBean.sundayFirst)
         WidgetTheme.color(mRemoteViews, context, R.id.tv_title0, "setTextColor", R.color.widget_panel_text_secondary)
         mRemoteViews.setTextViewTextSize(R.id.tv_title0, TypedValue.COMPLEX_UNIT_SP, tableBean.widgetItemTextSize.toFloat())
         mRemoteViews.setTextViewText(R.id.tv_title0, weekDate[0] + "\n月")
-        mRemoteViews.setTextViewText(R.id.tv_date, date)
 
         val day = CourseUtils.getWeekdayInt()
 
@@ -284,8 +299,8 @@ object AppWidgetUtils {
         // 周视图的格子里是整周课表，点进去落到"今天"反而突兀；要挂也是同一条路 ——
         // 根面板 setOnClickPendingIntent + lv_schedule 挂模板，行上 fillIn。
 
-        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.lv_schedule)
         appWidgetManager.updateAppWidget(appWidgetId, mRemoteViews)
+        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.lv_schedule)
     }
 
     /**
@@ -300,8 +315,9 @@ object AppWidgetUtils {
      * 固定时刻时，更会出现「3节 · 已上3节」配「正在上课」这种自相矛盾的画面。默认值保持生产
      * 行为不变（与正文工厂的 `nowMillis` 是同一个约定）。
      */
-    fun refreshTodayWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int,
-                           now: Long = CourseClock.nowMillis()) {
+    internal fun refreshTodayWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int,
+                                    now: Long = CourseClock.nowMillis(),
+                                    dayContent: TodayColorfulService.DayContent? = null) {
         val mRemoteViews = RemoteViews(context.packageName, R.layout.today_course_app_widget)
         val date = SimpleDateFormat("M月d日", Locale.CHINA).format(Date(now))
         val weekDay = CourseUtils.getDayStr(CourseUtils.getWeekdayIntAt(now))
@@ -329,7 +345,7 @@ object AppWidgetUtils {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         val title = if (paint.measureText(fullTitle) <= availableWidth) fullTitle else date
-        val fullSummary = daySummary(TodayColorfulService.loadDay(context, now))
+        val fullSummary = daySummary(dayContent ?: TodayColorfulService.loadDay(context, now))
         val summary = fullSummary.takeIf {
             paint.measureText(title) + paint.measureText(it) + 4 * metrics.density <= availableWidth
         }.orEmpty()
@@ -356,14 +372,14 @@ object AppWidgetUtils {
         // 配置（是不是加了 previewLayout），第二嫌疑才是这两行 PendingIntent。
         val openApp = PendingIntent.getActivity(context, 0,
                 Intent(context, ScheduleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                pendingIntentFlags())
         mRemoteViews.setOnClickPendingIntent(R.id.rl_panel, openApp)
         mRemoteViews.setPendingIntentTemplate(R.id.lv_course, openApp)
 
         // 只有一条列表，索引 0 就是表头那一天：日期与内容不可能再对不上。
         mRemoteViews.setRemoteAdapter(R.id.lv_course, dayIntent(context, dayUri(appWidgetId)))
-        notifyCourseLists(appWidgetManager, appWidgetId, R.id.lv_course)
         appWidgetManager.updateAppWidget(appWidgetId, mRemoteViews)
+        notifyCourseLists(appWidgetManager, appWidgetId, R.id.lv_course)
     }
 
     /**

@@ -101,7 +101,9 @@ interface TableDao {
      * 断言里长得一模一样。
      *
      * 外键是 ON DELETE CASCADE，所以课与上课安排会跟着课表一起没；时间表由
-     * [TimeTableDao.clearAllTimeTables] 另行清掉（课表对它的外键是 SET_DEFAULT，不会级联删除）。
+     * [TimeTableDao.clearAllTimeTables] 另行清掉。注意课表对时间表的外键是 SET_DEFAULT，
+     * 但 `timeTable` 列**没有 SQL 默认值**（Kotlin 构造默认值不进 schema），SQLite 的
+     * SET DEFAULT 会写成 NULL、撞上 NOT NULL 直接抛异常——不会级联删除，也不会静默改指。
      */
     @Query("delete from tablebean")
     suspend fun clearAllTables()
@@ -110,8 +112,10 @@ interface TableDao {
     suspend fun clearTable(id: Int)
 
     /**
-     * 引用某张时间表的课表数量。时间表删除前的保护检查用：外键是 SET_DEFAULT，删掉一张
-     * 被引用的时间表不会报错，只会把引用它的课表静默改指默认时间表（作息全变）。
+     * 引用某张时间表的课表数量。时间表删除前的保护检查用：`timeTable` 列没有 SQL 默认值，
+     * 外键的 SET DEFAULT 在这里等于**删被引用的时间表会抛约束异常**（NOT NULL 撞 NULL），
+     * 不会静默改指默认时间表——所以保护必须在删除入口做，且与删除同事务（见
+     * [courseclock.timetable.settings.TimeSettingsViewModel.deleteTimeTable]）。
      */
     @Query("select count(*) from tablebean where timeTable = :timeTableId")
     suspend fun countTablesUsingTimeTable(timeTableId: Int): Int

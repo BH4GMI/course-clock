@@ -881,7 +881,11 @@ class ScheduleActivity : BaseActivity() {
         if (resultCode != RESULT_OK) {
             when (requestCode) {
                 Const.REQUEST_CODE_EXPORT -> {
-                    ui.content.longSnack("导出失败了，请检查存储权限，或换一个目录后重试")
+                    // 用户在系统选择器里按返回 = RESULT_CANCELED，是"不导了"而不是失败，
+                    // 静默即可；其余非 OK 结果（选择器异常退出等）才提示重试。
+                    if (resultCode != RESULT_CANCELED) {
+                        ui.content.longSnack("导出失败了，请检查存储权限，或换一个目录后重试")
+                    }
                 }
             }
             super.onActivityResult(requestCode, resultCode, data)

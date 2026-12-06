@@ -142,10 +142,24 @@ object ViewUtils {
             val mBottom = lp?.bottomMargin ?: 0
             h += mTop + child.height + mBottom + marginBottom
         }
-        // 创建对应大小的bitmap
-        bitmap = Bitmap.createBitmap(viewGroup.width, h,
-                if (low) Bitmap.Config.ARGB_4444 else Bitmap.Config.ARGB_8888)
+        val rawWidth = viewGroup.width.coerceAtLeast(1)
+        val rawHeight = h.coerceAtLeast(1)
+        val config = if (low) Bitmap.Config.ARGB_4444 else Bitmap.Config.ARGB_8888
+        val bytesPerPixel = if (low) 2L else 4L
+        val maxDim = 4096f
+        val maxBytes = 16L * 1024L * 1024L
+        var scale = minOf(1f, maxDim / rawWidth, maxDim / rawHeight)
+        val scaledBytes = (rawWidth * scale) * (rawHeight * scale) * bytesPerPixel
+        if (scaledBytes > maxBytes) {
+            scale *= kotlin.math.sqrt(maxBytes.toFloat() / scaledBytes)
+        }
+        val targetWidth = (rawWidth * scale).toInt().coerceAtLeast(1)
+        val targetHeight = (rawHeight * scale).toInt().coerceAtLeast(1)
+        bitmap = Bitmap.createBitmap(targetWidth, targetHeight, config)
         val canvas = Canvas(bitmap)
+        if (scale < 1f) {
+            canvas.scale(scale, scale)
+        }
         viewGroup.draw(canvas)
         return bitmap
     }
@@ -164,7 +178,8 @@ object ViewUtils {
 
     fun getCustomizedColor(context: Context, index: Int): Int {
         val customizedColors = context.resources.getIntArray(R.array.customizedColors)
-        return customizedColors[index]
+        if (customizedColors.isEmpty()) return 0xff2979ff.toInt()
+        return customizedColors[Math.floorMod(index, customizedColors.size)]
     }
 
     /**

@@ -42,6 +42,10 @@ class TodayColorfulService : RemoteViewsService() {
             val remaining: List<CourseBean>,
             val invalidDate: Boolean)
 
+    private class DaySnapshot(
+            val day: DayContent,
+            val refreshMillis: Long)
+
     override fun onGetViewFactory(intent: Intent?): RemoteViewsFactory {
         // data URI 只剩实例身份（见 AppWidgetUtils.dayUri）：右上角箭头删除之后，
         // "这个实例在看哪一天"这个状态不存在了 —— 日视图只画今天。
@@ -50,38 +54,54 @@ class TodayColorfulService : RemoteViewsService() {
                         ?: AppWidgetManager.INVALID_APPWIDGET_ID)
     }
 
+    private class SizeCache(
+            val boxWidth: Int,
+            val boxHeight: Int,
+            val fontScale: Float,
+            val density: Float,
+            val listWidth: Int,
+            val listHeight: Int)
+
     internal inner class TodayColorfulRemoteViewsFactory(
             private val widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
     ) : RemoteViewsFactory {
-        private var table: TableBean? = null
-        private var times = CourseTimes.of(emptyList())
-        private var courses: List<CourseBean> = emptyList()
-        private var completed: List<CourseBean> = emptyList()
-        private var remaining: List<CourseBean> = emptyList()
-        private var sizeCache: Pair<Int, Int>? = null
+        @Volatile
+        private var snapshot = DaySnapshot(
+                DayContent(null, CourseTimes.of(emptyList()), emptyList(), emptyList(), emptyList(), false),
+                0L)
+        private val renderSnapshot = ThreadLocal<DaySnapshot?>()
+        @Volatile
+        private var sizeCache: SizeCache? = null
         internal var nowMillis: () -> Long = { courseclock.timetable.utils.CourseClock.nowMillis() }
-        private var refreshMillis = 0L
-        private var invalidDate = false
+
+        private val activeSnapshot get() = renderSnapshot.get() ?: snapshot
+        private val table get() = activeSnapshot.day.table
+        private val times get() = activeSnapshot.day.times
+        private val courses get() = activeSnapshot.day.courses
+        private val completed get() = activeSnapshot.day.completed
+        private val remaining get() = activeSnapshot.day.remaining
+        private val invalidDate get() = activeSnapshot.day.invalidDate
+        private val refreshMillis get() = activeSnapshot.refreshMillis
+
         private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
         private val font get() = (table?.widgetItemTextSize ?: 12).toFloat().coerceAtLeast(12f)
 
         override fun onCreate() = Unit
         override fun onDestroy() {
-            courses = emptyList()
-            completed = emptyList()
-            remaining = emptyList()
+            sizeCache = null
+            snapshot = DaySnapshot(
+                    DayContent(null, CourseTimes.of(emptyList()), emptyList(), emptyList(), emptyList(), false),
+                    0L)
         }
 
         override fun onDataSetChanged() {
-            sizeCache = null
-            refreshMillis = nowMillis()
-            val day = loadDay(applicationContext, refreshMillis)
-            table = day.table
-            times = day.times
-            courses = day.courses
-            completed = day.completed
-            remaining = day.remaining
-            invalidDate = day.invalidDate
+            try {
+                val now = nowMillis()
+                val day = loadDay(applicationContext, now)
+                snapshot = DaySnapshot(day, now)
+            } catch (e: Exception) {
+                Log.e("TodayColorful", "加载今日课程小部件数据失败", e)
+            }
         }
 
         internal fun visibleCourseCount() = remaining.size
@@ -92,10 +112,18 @@ class TodayColorfulService : RemoteViewsService() {
         override fun hasStableIds() = true
 
         /** min/max 是横竖屏范围，不可分别取最大值拼成不存在的格子。 */
-        internal fun emptyCardSizePx(): Pair<Int, Int> {
-            sizeCache?.let { return it }
-            val box = hostBoxPx()
-            return emptyCardSizePx(box.first, box.second).also { sizeCache = it }
+        internal fun emptyCardSizePx(box: Pair<Int, Int> = hostBoxPx()): Pair<Int, Int> {
+            val fontScale = resources.configuration.fontScale
+            val density = resources.displayMetrics.density
+            sizeCache?.takeIf {
+                it.boxWidth == box.first && it.boxHeight == box.second &&
+                        it.fontScale == fontScale && it.density == density
+            }?.let {
+                return it.listWidth to it.listHeight
+            }
+            return emptyCardSizePx(box.first, box.second).also {
+                sizeCache = SizeCache(box.first, box.second, fontScale, density, it.first, it.second)
+            }
         }
 
         /**
@@ -108,34 +136,47 @@ class TodayColorfulService : RemoteViewsService() {
         private fun hostBoxPx(): Pair<Int, Int> = cardBoxPx(applicationContext, widgetId)
 
         internal fun emptyCardSizePx(widthPx: Int, heightPx: Int): Pair<Int, Int> {
-            val root = LayoutInflater.from(applicationContext).inflate(R.layout.today_course_app_widget, null)
-            root.measure(View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY))
-            root.layout(0, 0, widthPx, heightPx)
+            val inflater = LayoutInflater.from(applicationContext).cloneInContext(applicationContext)
+            val root = inflater.inflate(R.layout.today_course_app_widget, null)
+            root.measure(View.MeasureSpec.makeMeasureSpec(widthPx.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(heightPx.coerceAtLeast(1), View.MeasureSpec.EXACTLY))
+            root.layout(0, 0, widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
             val list = root.findViewById<View>(R.id.lv_course)
             return maxOf(1, list.width) to maxOf(1, list.height)
         }
 
         override fun getViewAt(position: Int): RemoteViews {
-            val (width, height) = emptyCardSizePx()
-            val view = content(WidgetTheme.context(applicationContext), width, height)
-            val description = ArrayList<String>()
-            fun collect(node: View) {
-                if (node is TextView) description.add(node.text.toString())
-                if (node is ViewGroup) for (i in 0 until node.childCount) collect(node.getChildAt(i))
-            }
-            if (courses.isEmpty()) collect(view) else courses.forEach { course ->
-                description.add(listOf(course.courseName, range(course), room(course),
-                        course.teacher.orEmpty(), status(course)).filter { it.isNotBlank() }.joinToString("，"))
-            }
-            return RemoteViews(packageName, R.layout.item_schedule_widget).apply {
-                // 行的点击：容器上的 setPendingIntentTemplate（AppWidgetUtils.refreshTodayWidget）
-                // 要配这一句才会生效 —— 没有 fillIn 的行在集合视图里不是可点项。fillIn 本身
-                // 不带 action/数据，点下去发的就是模板那条「打开主页」的 PendingIntent。
-                // 为什么行根布局可以挂而 ListView 不行：这不是 AdapterView，是普通 LinearLayout。
-                setOnClickFillInIntent(R.id.ll_contentPanel, Intent())
-                setImageViewBitmap(R.id.iv_schedule, bitmap(view, width, height))
-                setContentDescription(R.id.iv_schedule, description.joinToString("，"))
+            renderSnapshot.set(snapshot)
+            return try {
+                val box = hostBoxPx()
+                val (width, height) = emptyCardSizePx(box)
+                val view = content(WidgetTheme.context(applicationContext), width, height, box)
+                val description = ArrayList<String>()
+                fun collect(node: View) {
+                    if (node is TextView) description.add(node.text.toString())
+                    if (node is ViewGroup) for (i in 0 until node.childCount) collect(node.getChildAt(i))
+                }
+                if (courses.isEmpty()) collect(view) else courses.forEach { course ->
+                    description.add(listOf(course.courseName, range(course), room(course),
+                            course.teacher.orEmpty(), status(course)).filter { it.isNotBlank() }.joinToString("，"))
+                }
+                RemoteViews(packageName, R.layout.item_schedule_widget).apply {
+                    // 行的点击：容器上的 setPendingIntentTemplate（AppWidgetUtils.refreshTodayWidget）
+                    // 要配这一句才会生效 —— 没有 fillIn 的行在集合视图里不是可点项。fillIn 本身
+                    // 不带 action/数据，点下去发的就是模板那条「打开主页」的 PendingIntent。
+                    // 为什么行根布局可以挂而 ListView 不行：这不是 AdapterView，是普通 LinearLayout。
+                    setOnClickFillInIntent(R.id.ll_contentPanel, Intent())
+                    setImageViewBitmap(R.id.iv_schedule, bitmap(view, width, height))
+                    setContentDescription(R.id.iv_schedule, description.joinToString("，"))
+                }
+            } catch (e: Exception) {
+                Log.e("TodayColorful", "渲染今日课程小部件视图失败", e)
+                RemoteViews(packageName, R.layout.item_schedule_widget).apply {
+                    setOnClickFillInIntent(R.id.ll_contentPanel, Intent())
+                    setImageViewResource(R.id.iv_schedule, R.drawable.ic_schedule_empty)
+                }
+            } finally {
+                renderSnapshot.remove()
             }
         }
 
@@ -152,10 +193,12 @@ class TodayColorfulService : RemoteViewsService() {
         }
 
         private fun bitmap(view: View, width: Int, height: Int): Bitmap {
-            view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-            view.layout(0, 0, width, height)
-            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { view.draw(android.graphics.Canvas(it)) }
+            val safeWidth = width.coerceAtLeast(1)
+            val safeHeight = height.coerceAtLeast(1)
+            view.measure(View.MeasureSpec.makeMeasureSpec(safeWidth, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(safeHeight, View.MeasureSpec.EXACTLY))
+            view.layout(0, 0, safeWidth, safeHeight)
+            return Bitmap.createBitmap(safeWidth, safeHeight, Bitmap.Config.ARGB_8888).also { view.draw(android.graphics.Canvas(it)) }
         }
 
         private fun column(context: Context) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -218,7 +261,7 @@ class TodayColorfulService : RemoteViewsService() {
             return column(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 line(label(context, date.get(Calendar.DAY_OF_MONTH).toString(), 26f))
-                line(label(context, CourseUtils.getWeekday(), font - 1, true))
+                line(label(context, CourseUtils.getDayStr(CourseUtils.getWeekdayIntAt(refreshMillis)), font - 1, true))
             }
         }
 
@@ -275,9 +318,9 @@ class TodayColorfulService : RemoteViewsService() {
             view.ellipsize = null
         }
 
-        private fun content(context: Context, width: Int, height: Int): LinearLayout {
+        private fun content(context: Context, width: Int, height: Int,
+                            box: Pair<Int, Int> = hostBoxPx()): LinearLayout {
             // 形态只看**宿主给这一格的整卡尺寸**，而且表头与正文共用同一个判据（见 dayWidgetForm）。
-            val box = hostBoxPx()
             val form = dayWidgetForm(box.first, box.second, resources.displayMetrics.density)
             val large = form == DayWidgetForm.Large
             val wide = form == DayWidgetForm.Band
@@ -513,7 +556,14 @@ class TodayColorfulService : RemoteViewsService() {
         }
 
         private fun timeline(context: Context, root: LinearLayout, width: Int, height: Int) {
-            val rows = courses.associateWith { timelineRow(context, it) }
+            val rows = HashMap<CourseBean, LinearLayout>(courses.size)
+            fun rowOf(course: CourseBean): LinearLayout = rows.getOrPut(course) {
+                timelineRow(context, course).also { row ->
+                    val clockWidth = row.getChildAt(0).layoutParams.width
+                    val info = row.getChildAt(2) as LinearLayout
+                    fitStatus(info.getChildAt(0) as TextView, width - clockWidth - dp(16))
+                }
+            }
             val selected = LinkedHashSet<CourseBean>()
             val past = label(context, "", secondary = true)
             val future = label(context, "", secondary = true)
@@ -527,18 +577,13 @@ class TodayColorfulService : RemoteViewsService() {
                         (if (future.text.isNotEmpty()) natural(future, width) else 0)
             }
             var used = 0
-            rows.values.forEach { row ->
-                val clockWidth = row.getChildAt(0).layoutParams.width
-                val info = row.getChildAt(2) as LinearLayout
-                fitStatus(info.getChildAt(0) as TextView, width - clockWidth - dp(16))
-            }
             // 当前优先保证可见，之后选最近历史与后续；最终显示仍严格按时间排序。
             val ongoing = remaining.filter { DayWidgetSchedule.isOngoing(times, it) { refreshMillis } }
             val priority = (remaining.take(1) + ongoing + completed.takeLast(1) + remaining.drop(1) +
                     completed.dropLast(1).asReversed()).distinct()
             for (course in priority) {
                 selected.add(course)
-                val rowHeight = natural(rows.getValue(course), width)
+                val rowHeight = natural(rowOf(course), width)
                 if (used + rowHeight + summaryHeight() <= height) used += rowHeight
                 else {
                     selected.remove(course)
@@ -557,7 +602,7 @@ class TodayColorfulService : RemoteViewsService() {
             if (past.text.isNotEmpty()) root.line(past)
             val shown = courses.filter { it in selected }
             shown.forEachIndexed { index, course ->
-                val row = rows.getValue(course)
+                val row = rowOf(course)
                 val rowHeight = natural(row, width)
                 val info = row.getChildAt(2) as LinearLayout
                 for (i in 1 until info.childCount) preserveEnds(info.getChildAt(i) as TextView)
@@ -671,9 +716,22 @@ class TodayColorfulService : RemoteViewsService() {
             return AppWidgetUtils.cardBoxPx(context, widgetId)
         }
 
-        internal fun coursesForDay(courseDao: CourseDao, table: TableBean, week: Int): List<CourseBean> =
-                courseDao.getCourseByDayOfTableSync(CourseUtils.getWeekdayInt(),
-                        week, 1 + week % 2, table.id)
+        /**
+         * 第 [week] 周当天该按哪套单双周取课：与 [courseclock.timetable.bean.CourseBean.inWeek]
+         * 同一口径 —— 单周课（type=1）只在奇数周出现，双周课（type=2）只在偶数周出现。
+         *
+         * 曾经写成 `1 + week % 2`，奇数周得出 2、偶数周得出 1，**恰好反了**：奇数周的
+         * 日视图列出双周课、丢掉单周课，与主课表和课程提醒各执一词。
+         */
+        internal fun parityTypeOf(week: Int): Int = if (week % 2 == 0) 2 else 1
+
+        /**
+         * 取某天的课程。星期由调用方传入而不是这里读系统时钟：[loadDay] 拿到的是一个统一的
+         * 基准时刻（表头、已上/未上划分与取课必须同一时刻），这里再各自读钟就会在跨天边界
+         * 或模拟时间下互相打架。
+         */
+        internal fun coursesForDay(courseDao: CourseDao, table: TableBean, week: Int, weekday: Int): List<CourseBean> =
+                courseDao.getCourseByDayOfTableSync(weekday, week, parityTypeOf(week), table.id)
 
         /**
          * 装载「这一天的日程」：课表、作息、课程、以及已结束与未结束的划分。
@@ -690,7 +748,7 @@ class TodayColorfulService : RemoteViewsService() {
             val table = database.tableDao().getDefaultTableSync()
                     ?: return DayContent(null, empty, emptyList(), emptyList(), emptyList(), false)
             val week = try {
-                CourseUtils.countWeek(table.startDate, table.sundayFirst)
+                CourseUtils.countWeek(table.startDate, table.sundayFirst, nowMillis)
             } catch (error: ParseException) {
                 Log.w("TodayColorful", "开学日期无法解析", error)
                 return DayContent(table, empty, emptyList(), emptyList(), emptyList(), true)
@@ -698,7 +756,8 @@ class TodayColorfulService : RemoteViewsService() {
             val times = CourseTimes.ofPreferred(context,
                     database.timeDetailDao().getTimeListSync(table.timeTable),
                     database.courseDao().getDetailOfTableSync(table.id))
-            val courses = coursesForDay(database.courseDao(), table, week)
+            val courses = coursesForDay(database.courseDao(), table, week,
+                    CourseUtils.getWeekdayIntAt(nowMillis))
                     .sortedBy { CourseReminderScheduler.minutesOfDay(times.startOf(it)) ?: Int.MAX_VALUE }
             return DayContent(table, times, courses,
                     DayWidgetSchedule.completedCourses(times, courses) { nowMillis },

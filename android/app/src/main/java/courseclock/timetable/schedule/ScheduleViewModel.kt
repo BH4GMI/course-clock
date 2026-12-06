@@ -21,6 +21,7 @@ import courseclock.timetable.utils.Const
 import courseclock.timetable.utils.CourseUtils
 import courseclock.timetable.utils.CourseTimes
 import courseclock.timetable.utils.ICalUtils
+import courseclock.timetable.utils.UpdateUtils
 import courseclock.timetable.utils.getPrefer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,6 +92,10 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     }
 
     suspend fun addBlankTable(tableName: String) {
+        // TableBean 构造默认 timeTable=1，而外键是立即检查的：用户把默认时间表删干净之后
+        //（下一次冷启动补种之前）再新建课表，会直接 FOREIGN KEY constraint failed 崩掉。
+        // initDefaultData 幂等，缺 id=1 时补种，平时只多两三条查询。
+        UpdateUtils.initDefaultData(getApplication())
         // 走 DAO 的"没有默认表就接管默认表"：全新安装没有预置课表，用户建的第一张表
         // 必须自己成为默认表，否则建完回到首页还是「去导入」的引导。
         tableDao.insertTableAsDefaultIfNone(TableBean(id = 0, tableName = tableName))
@@ -186,8 +191,13 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     suspend fun exportData(uri: Uri?) {
         if (uri == null) throw Exception("无法获取文件")
         val gson = Gson()
+        // 时间表行已不在（外键异常路径、手改过的库）时 gson.toJson(null) 会把字面 "null"
+        // 写成第 0 行——导出看起来成功，导入那头才炸成"时间表无法解析"。这里当场报错，
+        // 让用户知道这份备份不完整，而不是事后才发现。
+        val timeTable = timeTableDao.getTimeTable(table.timeTable)
+                ?: throw Exception("这张课表引用的时间表已不存在，无法导出，请重新导入或重建课表")
         val strBuilder = StringBuilder()
-        strBuilder.append(gson.toJson(timeTableDao.getTimeTable(table.timeTable)))
+        strBuilder.append(gson.toJson(timeTable))
         strBuilder.append("\n${gson.toJson(timeList)}")
         strBuilder.append("\n${gson.toJson(table)}")
         strBuilder.append("\n${gson.toJson(courseDao.getCourseBaseBeanOfTable(table.id))}")
@@ -223,16 +233,18 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             } catch (e: ParseException) {
                 null
             } ?: throw Exception("开学日期「${table.startDate}」无法识别，无法导出日历")
-            allCourseList.forEach { dayList ->
-                dayList.value?.forEach { course ->
-                    val added = try {
-                        ICalUtils.getClassEvents(ical, courseTimes, table.maxWeek, course, date, table.sundayFirst)
-                    } catch (e: Exception) {
-                        Log.w("日历", "课程「${course.courseName}」写入日历失败", e)
-                        0
-                    }
-                    if (added == 0) skipped.add(course.courseName)
+            // 课程从**数据库**直读，不读 allCourseList：那是给界面用的 LiveData 缓存，
+            // 只在观察者跑过之后才有值——进程刚起、Activity 重建时没发过射的天数是空，
+            // 走它导出会**静默少一整天的课**，而 skipped 机制对"根本没遍历到的课"一无所知。
+            val courses = courseDao.getCourseOfTable(table.id)
+            courses.forEach { course ->
+                val added = try {
+                    ICalUtils.getClassEvents(ical, courseTimes, table.maxWeek, course, date, table.sundayFirst)
+                } catch (e: Exception) {
+                    Log.w("日历", "课程「${course.courseName}」写入日历失败", e)
+                    0
                 }
+                if (added == 0) skipped.add(course.courseName)
             }
         }
         val warnings = ical.validate(ICalVersion.V2_0)

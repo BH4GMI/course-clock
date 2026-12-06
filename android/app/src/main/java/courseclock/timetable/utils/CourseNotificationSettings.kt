@@ -34,7 +34,11 @@ object CourseNotificationSettings {
 
     fun mode(context: Context): StatusMode {
         initialize(context)
-        return StatusMode.valueOf(context.getPrefer().getString(KEY_STATUS_MODE, StatusMode.OFF.name)!!)
+        // 存的是枚举名，读到不认识的值（偏好被外部工具改坏、未来版本删改枚举）不能抛
+        // IllegalArgumentException —— mode 挂在 reschedule/refreshStatus 主链路上，
+        // 一次坏值等于每次启动都崩。按"从未设置"处理退回 OFF，与提醒存储损坏的口径一致。
+        val stored = context.getPrefer().getString(KEY_STATUS_MODE, null)
+        return StatusMode.values().firstOrNull { it.name == stored } ?: StatusMode.OFF
     }
 
     fun enabled(context: Context) = context.getPrefer().getBoolean(Const.KEY_COURSE_REMIND, false)

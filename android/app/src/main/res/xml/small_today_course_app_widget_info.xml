@@ -32,5 +32,5 @@
     android:resizeMode="vertical|horizontal"
     android:targetCellWidth="2"
     android:targetCellHeight="2"
-    android:updatePeriodMillis="10800000"
+    android:updatePeriodMillis="43200000"
     android:widgetCategory="home_screen" />

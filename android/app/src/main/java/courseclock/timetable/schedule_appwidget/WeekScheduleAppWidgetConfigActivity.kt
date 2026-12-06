@@ -94,13 +94,14 @@ class WeekScheduleAppWidgetConfigActivity : BaseBlurTitleActivity() {
         val adapter = WidgetTableListAdapter(R.layout.item_table_list, list)
         adapter.setOnItemClickListener { _, _, position ->
             launch {
-                viewModel.insertWeekAppWidgetData(AppWidgetBean(mAppWidgetId, 0, 0, "${list[position].id}"))
+                // 先验课表再写登记：登记写在前面的话，课表读不到（刚被删掉）会把一条
+                // 指向不存在课表的孤儿登记留在库里，而这个实例马上就要被宿主取消了。
                 val table = viewModel.getTableById(list[position].id)
-
                 if (table == null) {
                     Toasty.error(applicationContext, "该课表读取错误>_<").show()
                     finish()
                 } else {
+                    viewModel.insertWeekAppWidgetData(AppWidgetBean(mAppWidgetId, 0, 0, "${list[position].id}"))
                     AppWidgetUtils.refreshScheduleWidget(applicationContext, appWidgetManager, mAppWidgetId, table)
                     val resultValue = Intent()
                     resultValue.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId)

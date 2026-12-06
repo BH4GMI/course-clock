@@ -62,8 +62,10 @@ interface CourseDao {
     @Query("select * from coursebasebean natural join coursedetailbean where day = :day and tableId = :tableId and startWeek <= :week and endWeek >= :week and (type = 0 or type = :type)")
     fun getCourseByDayOfTableSync(day: Int, week: Int, type: Int, tableId: Int): List<CourseBean>
 
+    // 返回类型必须如实可空：查不到行时 Room 照样把 null 塞回非空类型，NPE 在使用点才炸
+    // （同文件 TableDao.getDefaultTable 的注释记录过同一种坑）。
     @Query("select * from coursebasebean where id = :id and tableId = :tableId")
-    suspend fun getCourseByIdOfTable(id: Int, tableId: Int): CourseBaseBean
+    suspend fun getCourseByIdOfTable(id: Int, tableId: Int): CourseBaseBean?
 
     @Query("select max(id) from coursebasebean where tableId = :tableId")
     suspend fun getLastIdOfTable(tableId: Int): Int?

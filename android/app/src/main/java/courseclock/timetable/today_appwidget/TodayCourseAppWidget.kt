@@ -41,13 +41,17 @@ open class TodayCourseAppWidget : AppWidgetProvider() {
 
     @SuppressLint("NewApi")
     override fun onReceive(context: Context, intent: Intent) {
+        // 与 CourseReminderReceiver 同一道门：时间源切换（时间实验室）后排着的旧广播
+        // 带着旧 revision，落地只会把刚重排好的闹钟又搅一遍。广播接收器是导出的
+        //（APPWIDGET_UPDATE 要求），自定义 action 一并过这道门，来历不明的直接丢。
+        if (!CourseClock.accepts(intent)) return
         if (intent.action == CourseReminderScheduler.ACTION_ROLLOVER) {
             // 每天 00:05 的跨天闹钟：重排闹钟 + 重查今天的课，结束时会排一枚 +1 秒的
             // ACTION_REFRESH_TODAY 广播把视图刷成"今天"（见 reschedule）。
             //
             // 重排要同步读三张表再循环几百枚 PendingIntent，走 goAsync + 协程，
             // 不占广播的主线程十分钟额度（App.renewReminderWindow 同理在 IO 上跑）。
-            goAsync { CourseReminderScheduler.reschedule(context) }
+            goAsync { CourseReminderScheduler.reschedule(context, refreshAllWidgets = true) }
         }
         if (intent.action == CourseReminderScheduler.ACTION_REFRESH_TODAY) {
             // 两个来源：reschedule 结尾那枚 +1 秒的一次性广播（只负责把视图刷成"今天"，
@@ -56,8 +60,13 @@ open class TodayCourseAppWidget : AppWidgetProvider() {
             //
             // 两种情况都接上链的下一环，而且**每一条刷新路径都接**是刻意的：这样任何一次
             // 刷新都会顺带修复断掉的链，不必为"链断了"再单独写一条恢复逻辑。
+            val refreshAll = intent.getBooleanExtra(CourseReminderScheduler.EXTRA_REFRESH_ALL, false)
             goAsync {
-                AppWidgetUtils.refreshTodayWidgets(context)
+                if (refreshAll) {
+                    AppWidgetUtils.refreshAllWidgets(context)
+                } else {
+                    AppWidgetUtils.refreshTodayWidgets(context)
+                }
                 CourseReminderScheduler.armNextCountdownRefresh(context)
             }
         }
@@ -73,8 +82,9 @@ open class TodayCourseAppWidget : AppWidgetProvider() {
         // 一次、重启和改时间后无人重排。现在提醒的排法完全由 CourseReminderScheduler 决定，
         // 这里只保留"刷新小部件"的职责；顺手的重排与刷新一起进 goAsync，不占主线程。
         goAsync {
-            CourseReminderScheduler.reschedule(context)
+            CourseReminderScheduler.rescheduleIfStale(context, refreshWidgets = false)
             AppWidgetUtils.refreshTodayWidgets(context)
+            CourseReminderScheduler.armNextCountdownRefresh(context)
         }
     }
 
@@ -84,6 +94,7 @@ open class TodayCourseAppWidget : AppWidgetProvider() {
             for (id in appWidgetIds) {
                 widgetDao.deleteAppWidget(id)
             }
+            CourseReminderScheduler.armNextCountdownRefresh(context)
         }
     }
 

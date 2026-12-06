@@ -3,6 +3,7 @@ package courseclock.timetable.utils
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.util.Log
 import courseclock.timetable.utils.goAsync
 
@@ -106,9 +107,13 @@ class CourseReminderReceiver : BroadcastReceiver() {
             }
 
             CourseReminderScheduler.ACTION_REFRESH_COUNTDOWN -> {
-                // 小组件的分钟刷新独立于通知状态链。
+                // 小组件的分钟刷新独立于通知状态链；息屏时跳过重绘，只续接下一次刷新。
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val interactive = pm?.isInteractive ?: true
                 goAsync {
-                    AppWidgetUtils.refreshTodayWidgets(context)
+                    if (interactive) {
+                        AppWidgetUtils.refreshTodayWidgets(context)
+                    }
                     CourseReminderScheduler.armNextCountdownRefresh(context)
                 }
             }

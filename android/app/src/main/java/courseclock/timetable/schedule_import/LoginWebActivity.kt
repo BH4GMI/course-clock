@@ -57,10 +57,7 @@ class LoginWebActivity : BaseActivity() {
 
         if (fragment == null && intent.action == Intent.ACTION_VIEW) {
             val uri = intent.data
-            // 判定与导入器**共用同一个函数**（path **或** 显示名）。以前这里自己抄了一份"只看
-            // uri.path"，而真实的「分享 / 文件管理器打开」给的是 content:// URI，path 长这样：
-            // `/document/1234` —— 文件名只在 DISPLAY_NAME 里。于是合法文件在入口就被误拒。
-            if (uri == null || !viewModel.looksLikeWakeupSchedule(uri)) {
+            if (uri == null) {
                 Toasty.error(this@LoginWebActivity, "只能打开 .wakeup_schedule 文件哦>_<", Toast.LENGTH_LONG).show()
                 // 这里**不能** backToSchedule()：那是 FLAG_ACTIVITY_CLEAR_TASK or NEW_TASK，
                 // 等于把整个任务清掉、重启到首页 —— 用户看到的就是"闪退 + App 自己重启"。
@@ -68,10 +65,19 @@ class LoginWebActivity : BaseActivity() {
                 finish()
                 return
             }
-            // 这条路径只负责导入：不再顺手把 FileImportFragment 加上来——导入本身与那个
-            // 文件选择页无关，失败时 toast 叠在一个无意义的页面只会让人困惑。
+            // 判定与导入器**共用同一个函数**（path **或** 显示名）。以前这里自己抄了一份"只看
+            // uri.path"，而真实的「分享 / 文件管理器打开」给的是 content:// URI，path 长这样：
+            // `/document/1234` —— 文件名只在 DISPLAY_NAME 里。于是合法文件在入口就被误拒。
+            // 判定在协程里做：显示名查询是打到 DocumentsProvider 的 binder 调用，慢提供方
+            // 会卡主线程；判定的后续（拒绝/导入）也都在这同一个协程里，不会越过它。
             launch {
                 try {
+                    if (!viewModel.looksLikeWakeupSchedule(uri)) {
+                        Toasty.error(this@LoginWebActivity, "只能打开 .wakeup_schedule 文件哦>_<",
+                                Toast.LENGTH_LONG).show()
+                        finish()
+                        return@launch
+                    }
                     viewModel.importFromFile(uri)
                     Toasty.success(this@LoginWebActivity, "导入成功(ﾟ▽ﾟ)/已切换到导入的课表", Toast.LENGTH_LONG).show()
                     // 这条路经 CLEAR_TASK 重启，主页的 onActivityResult 永远收不到结果；

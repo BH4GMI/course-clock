@@ -52,6 +52,7 @@ object CourseReminderScheduler {
     const val ACTION_ROLLOVER = "WAKEUP_ROLLOVER"
 
     const val ACTION_REFRESH_TODAY = "WAKEUP_REFRESH_TODAY"
+    const val EXTRA_REFRESH_ALL = "refresh_all"
 
     const val ACTION_REFRESH_COUNTDOWN = "WAKEUP_REFRESH_COUNTDOWN"
 
@@ -108,7 +109,9 @@ object CourseReminderScheduler {
         CourseReminderNotifier.reconcileReminders(context, forceRefresh = true)
     }
 
-    fun reschedule(context: Context): Unit = synchronized(rescheduleLock) {
+    fun reschedule(context: Context): Unit = reschedule(context, refreshWidgets = true, refreshAllWidgets = false)
+
+    fun reschedule(context: Context, refreshWidgets: Boolean = true, refreshAllWidgets: Boolean = false): Unit = synchronized(rescheduleLock) {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(ALARM_SERVICE) as AlarmManager
 
@@ -133,7 +136,9 @@ object CourseReminderScheduler {
         // 时刻按**排它的这一刻**算，而不是复用函数开头捕获的 now：上面 [registerCourseReminders]
         // 要读库，耗时可能超过 1 秒（全新进程里光是建 Room 实例就够），用旧的 now 会得到一枚
         // 已经过点的闹钟。系统的 min_futurity=5s 会兜住它，但那是平台的宽容，不该当成设计。
-        setExact(alarmManager, CourseClock.nowMillis() + 1000, refreshTodayPendingIntent(appContext))
+        if (refreshWidgets) {
+            setExact(alarmManager, CourseClock.nowMillis() + 1000, refreshTodayPendingIntent(appContext, refreshAllWidgets))
+        }
 
         // 下课倒计时只保留下一次该变的那一刻。它与上面两枚互不相干，所以放在最后单独接。
         armNextCountdownRefresh(appContext)
@@ -156,13 +161,14 @@ object CourseReminderScheduler {
     }
 
     private const val KEY_LAST_RESCHEDULE_AT = "last_reschedule_at"
+    private const val KEY_LAST_REMINDER_COUNT_PREFIX = "last_reminder_count_"
 
     private const val COLD_START_STALE_MS = 10 * 60 * 1000L
 
-    fun rescheduleIfStale(context: Context) {
+    fun rescheduleIfStale(context: Context, refreshWidgets: Boolean = true) {
         val appContext = context.applicationContext
         if (CourseClock.simulated) {
-            reschedule(appContext)
+            reschedule(appContext, refreshWidgets)
             return
         }
         val last = appContext.getPrefer().getLong(KEY_LAST_RESCHEDULE_AT, 0L)
@@ -170,18 +176,21 @@ object CourseReminderScheduler {
             Log.i(TAG, "距上次全量重排不足 10 分钟，跳过本次进程启动触发的重排")
             return
         }
-        reschedule(appContext)
+        reschedule(appContext, refreshWidgets)
     }
 
     private fun cancelAll(context: Context, alarmManager: AlarmManager) {
-        // 上游老版本把提醒注册在 requestCode 0..63 上，曾在这一步逐枚清掉。本 fork 从 squash
-        // 提交起步、从未发布过带旧接收组件的版本，不存在需要清理的存量闹钟——那段扫描是每次
-        // 重排白付的 64×3 次 binder，已删除。
+        val prefer = context.getPrefer()
         for (kind in ReminderKind.values()) {
-            for (index in 0 until MAX_REMINDERS_PER_KIND) {
+            val prevCount = prefer.getInt(KEY_LAST_REMINDER_COUNT_PREFIX + kind.name, MAX_REMINDERS_PER_KIND)
+                    .coerceIn(0, MAX_REMINDERS_PER_KIND)
+            for (index in 0 until prevCount) {
                 cancelAlarm(alarmManager, remindPendingIntent(context, requestCodeOf(kind, index)))
             }
         }
+        prefer.edit().apply {
+            ReminderKind.values().forEach { putInt(KEY_LAST_REMINDER_COUNT_PREFIX + it.name, 0) }
+        }.apply()
         cancelAlarm(alarmManager, nextDayPendingIntent(context))
         cancelAlarm(alarmManager, refreshTodayPendingIntent(context))
         cancelAlarm(alarmManager, countdownPendingIntent(context))
@@ -308,6 +317,16 @@ object CourseReminderScheduler {
         // 下标挤进 START 的区段（两类差 256，全局下标一旦超过 256 就真的撞上），而 cancelAll
         // 只扫 0 until MAX_REMINDERS_PER_KIND，超出的那几枚永远取消不掉。
         val kindIndices = IntArray(ReminderKind.values().size)
+        val newCounts = IntArray(ReminderKind.values().size)
+        for (alarm in alarms) {
+            val ordinal = alarm.kind.ordinal
+            if (newCounts[ordinal] < MAX_REMINDERS_PER_KIND) {
+                newCounts[ordinal]++
+            }
+        }
+        prefer.edit().apply {
+            ReminderKind.values().forEach { putInt(KEY_LAST_REMINDER_COUNT_PREFIX + it.name, newCounts[it.ordinal]) }
+        }.apply()
         for (alarm in alarms) {
             val ordinal = alarm.kind.ordinal
             val index = kindIndices[ordinal]
@@ -338,15 +357,18 @@ object CourseReminderScheduler {
                     CourseClock.stamp(Intent(context, TodayCourseAppWidget::class.java).apply { action = ACTION_ROLLOVER }),
                     pendingIntentFlags())
 
-    private fun refreshTodayPendingIntent(context: Context): PendingIntent =
+    private fun refreshTodayPendingIntent(context: Context, refreshAll: Boolean = false): PendingIntent =
             PendingIntent.getBroadcast(context, REQUEST_REFRESH_TODAY,
-                    Intent(context, TodayCourseAppWidget::class.java).apply { action = ACTION_REFRESH_TODAY },
+                    CourseClock.stamp(Intent(context, TodayCourseAppWidget::class.java).apply {
+                        action = ACTION_REFRESH_TODAY
+                        putExtra(EXTRA_REFRESH_ALL, refreshAll)
+                    }),
                     pendingIntentFlags())
 
     private fun countdownPendingIntent(context: Context): PendingIntent =
             PendingIntent.getBroadcast(context, REQUEST_COUNTDOWN,
-                    Intent(context, CourseReminderReceiver::class.java)
-                            .apply { action = ACTION_REFRESH_COUNTDOWN },
+                    CourseClock.stamp(Intent(context, CourseReminderReceiver::class.java)
+                            .apply { action = ACTION_REFRESH_COUNTDOWN }),
                     pendingIntentFlags())
 
     private fun remindPendingIntent(context: Context, requestCode: Int): PendingIntent =
@@ -356,9 +378,9 @@ object CourseReminderScheduler {
 
     private fun statusPendingIntent(context: Context, boundary: Boolean = false): PendingIntent = PendingIntent.getBroadcast(
             context, if (boundary) REQUEST_STATUS_BOUNDARY else REQUEST_STATUS,
-            Intent(context, CourseReminderReceiver::class.java).apply {
+            CourseClock.stamp(Intent(context, CourseReminderReceiver::class.java).apply {
                 action = ACTION_REFRESH_STATUS
-            }, pendingIntentFlags())
+            }), pendingIntentFlags())
 
     // ---- 纯计算：不碰 Context、不读系统时钟，[now] 一律由调用方传入，单测直接断言这些函数 ----
 

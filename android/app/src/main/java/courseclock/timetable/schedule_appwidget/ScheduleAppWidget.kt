@@ -29,7 +29,6 @@ class ScheduleAppWidget : AppWidgetProvider() {
         // appWidgetIds 这个参数用不上：同一个 provider 的所有实例本来就要一起重画，
         // 枚举实例的活统一由 AppWidgetUtils.refreshScheduleWidgets 干（原因见那里的注释）。
         goAsync {
-            UpdateUtils.initDefaultData(context.applicationContext)
             AppWidgetUtils.refreshScheduleWidgets(context)
         }
     }

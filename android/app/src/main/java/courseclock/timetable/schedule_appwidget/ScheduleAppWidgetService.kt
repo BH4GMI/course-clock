@@ -39,70 +39,72 @@ class ScheduleAppWidgetService : RemoteViewsService() {
         return ScheduleRemoteViewsFactory(tableId, widgetId)
     }
 
+    private class WeekSnapshot(
+            val table: TableBean? = null,
+            val week: Int = 0,
+            val alphaInt: Int = 255,
+            val timeList: List<TimeDetailBean> = emptyList(),
+            val times: CourseTimes = CourseTimes.of(emptyList()),
+            val weekDay: Int = 1,
+            val allCourseList: Array<List<CourseBean>> = Array(7) { emptyList() }
+    )
+
     internal inner class ScheduleRemoteViewsFactory(val tableId: Int = -1,
                                                     private val widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID) : RemoteViewsFactory {
-        private var table: TableBean? = null
-        private var week = 0
-        private var alphaInt = 255
+        @Volatile
+        private var snapshot = WeekSnapshot()
         private val dataBase = AppDatabase.getDatabase(applicationContext)
         private val tableDao = dataBase.tableDao()
         private val courseDao = dataBase.courseDao()
         private val timeDao = dataBase.timeDetailDao()
-        private val timeList = arrayListOf<TimeDetailBean>()
-
-        /**
-         * 按 (节次, 分组) 查时间的入口，与 [timeList] 同步重建。
-         *
-         * [timeList] 是该时间表下**所有分组**的原始行（同一个节次可能有多行），所以显示时间
-         * 一律走这里，不能按下标取 —— 那正是"每节课都显示 08:15"的来源。
-         */
-        private var times: CourseTimes = CourseTimes.of(emptyList())
-        private val weekDay = CourseUtils.getWeekdayInt()
-        private val allCourseList = Array(7) { listOf<CourseBean>() }
 
         override fun onCreate() {
 
         }
 
         override fun onDataSetChanged() {
-            timeList.clear()
-            val loaded = if (tableId == -1) {
-                tableDao.getDefaultTableSync()
-            } else {
-                tableDao.getTableByIdSync(tableId) ?: tableDao.getDefaultTableSync()
-            }
-            table = loaded
-            allCourseList.fill(emptyList())
-            times = CourseTimes.of(emptyList())
-            val table = loaded ?: return
-
+            // 每次"数据变了"都重算星期：跨天刷新链（00:05 跨天闹钟 → notifyAppWidgetViewDataChanged）
+            // 走的就是这里，weekDay 若不重算就停在工厂创建那天（见字段注释）。
             try {
-                week = countWeek(table.startDate, table.sundayFirst)
-            } catch (e: ParseException) {
-                // 开学日期被改坏：记录并交给下面 week<=0 的既有分支，不要沿用旧值。
-                Log.w("WeekWidget", "startDate 解析失败: " + table.startDate, e)
-                week = 0
-            }
-            if (week <= 0) {
-                week = 1
-            }
+                val weekDay = CourseUtils.getWeekdayInt()
+                val loaded = if (tableId == -1) {
+                    tableDao.getDefaultTableSync()
+                } else {
+                    tableDao.getTableByIdSync(tableId) ?: tableDao.getDefaultTableSync()
+                }
+                if (loaded == null) {
+                    snapshot = WeekSnapshot(weekDay = weekDay)
+                    return
+                }
 
-            alphaInt = (255 * (table.widgetItemAlpha.toFloat() / 100)).roundToInt()
+                var week = try {
+                    countWeek(loaded.startDate, loaded.sundayFirst)
+                } catch (e: ParseException) {
+                    // 开学日期被改坏：记录并交给下面 week<=0 的既有分支，不要沿用旧值。
+                    Log.w("WeekWidget", "startDate 解析失败: " + loaded.startDate, e)
+                    0
+                }
+                if (week <= 0) {
+                    week = 1
+                }
 
-            for (i in 1..7) {
-                allCourseList[i - 1] = courseDao.getCourseByDayOfTableSync(i, table.id)
+                val alphaInt = (255 * (loaded.widgetItemAlpha.toFloat() / 100)).roundToInt().coerceIn(0, 255)
+                val courses = Array(7) { i ->
+                    courseDao.getCourseByDayOfTableSync(i + 1, loaded.id)
+                }
+                val timeList = timeDao.getTimeListSync(loaded.timeTable)
+                // 小部件与主课表用同一套"时间栏作息方案"：同一张课表在两处显示的时间必须一致。
+                // 「自动」要按这张表现有的安排重算，所以要连安排一起读。
+                val times = CourseTimes.ofPreferred(applicationContext, timeList,
+                        courseDao.getDetailOfTableSync(loaded.id))
+                snapshot = WeekSnapshot(loaded, week, alphaInt, timeList, times, weekDay, courses)
+            } catch (e: Exception) {
+                Log.e("WeekWidget", "加载周视图小部件数据失败", e)
             }
-
-            timeList.clear()
-            timeList.addAll(timeDao.getTimeListSync(table.timeTable))
-            // 小部件与主课表用同一套"时间栏作息方案"：同一张课表在两处显示的时间必须一致。
-            // 「自动」要按这张表现有的安排重算，所以要连安排一起读。
-            times = CourseTimes.ofPreferred(applicationContext, timeList,
-                    courseDao.getDetailOfTableSync(table.id))
         }
 
         override fun onDestroy() {
-            timeList.clear()
+            snapshot = WeekSnapshot()
         }
 
         override fun getCount(): Int {
@@ -111,7 +113,12 @@ class ScheduleAppWidgetService : RemoteViewsService() {
 
         override fun getViewAt(position: Int): RemoteViews {
             val mRemoteViews = RemoteViews(applicationContext.packageName, R.layout.item_schedule_widget)
-            initData(mRemoteViews)
+            try {
+                initData(mRemoteViews)
+            } catch (e: Exception) {
+                Log.e("WeekWidget", "渲染周视图小部件失败", e)
+                mRemoteViews.setImageViewResource(R.id.iv_schedule, R.drawable.ic_schedule_empty)
+            }
             return mRemoteViews
         }
 
@@ -132,26 +139,30 @@ class ScheduleAppWidgetService : RemoteViewsService() {
         }
 
         fun initData(views: RemoteViews) {
-            val scrollView = initView()
+            val snap = snapshot
+            val scrollView = initViewWith(snap)
             if (scrollView == null) {
                 views.setImageViewResource(R.id.iv_schedule, R.drawable.ic_schedule_empty)
                 return
             }
             views.setBitmap(R.id.iv_schedule, "setImageBitmap", ViewUtils.getViewBitmap(scrollView))
-            views.setContentDescription(R.id.iv_schedule, allCourseList.flatMap { it }.filter { it.inWeek(week) }
-                    .joinToString("；") { "${CourseUtils.getDayStr(it.day)}，${it.courseName}，${DayWidgetSchedule.timeRange(times, it)}，${it.room.orEmpty()}" })
+            views.setContentDescription(R.id.iv_schedule, snap.allCourseList.flatMap { it }.filter { it.inWeek(snap.week) }
+                    .joinToString("；") { "${CourseUtils.getDayStr(it.day)}，${it.courseName}，${DayWidgetSchedule.timeRange(snap.times, it)}，${it.room.orEmpty()}" })
         }
 
-        internal fun initView(): ScrollView? {
-            val table = table ?: return null
-            val ui = ScheduleUI(courseclock.timetable.utils.WidgetTheme.context(applicationContext), table, weekDay, true, times)
+        internal fun initView(): ScrollView? = initViewWith(snapshot)
+
+        private fun initViewWith(snap: WeekSnapshot): ScrollView? {
+            val table = snap.table ?: return null
+            if (table.nodes <= 0) return null
+            val ui = ScheduleUI(courseclock.timetable.utils.WidgetTheme.context(applicationContext), table, snap.weekDay, true, snap.times)
             val showTimeDetail = applicationContext.getPrefer().getBoolean(Const.KEY_SCHEDULE_DETAIL_TIME, true)
             ui.showTimeDetail = showTimeDetail
-            if (timeList.isNotEmpty() && showTimeDetail) {
+            if (snap.timeList.isNotEmpty() && showTimeDetail) {
                 // 按节次取，不能按下标：同一个节次在时间表里可能有多行（默认分组 + 各教学楼
                 // 分组），DAO 只按 `order by node` 返回，`timeList[i]` 不是"第 i+1 节"。
                 for (i in 0 until table.nodes) {
-                    val row = times.defaultTimeForNode(i + 1) ?: continue
+                    val row = snap.times.defaultTimeForNode(i + 1) ?: continue
                     // 节点行是 ScheduleUI 按 `table.nodes` 动态生成的，两边一旦不一致就没有这一格：
                     // 这里只负责填时间，取不到就跳过，不用 `as` 把一次越界变成崩溃。
                     val nodeRow = ui.content.getViewById(R.id.anko_tv_node1 + i) as? FrameLayout ?: continue
@@ -160,7 +171,7 @@ class ScheduleAppWidgetService : RemoteViewsService() {
                 }
             }
             for (i in 1..7) {
-                initWeekPanel(ui, allCourseList[i - 1], i)
+                initWeekPanel(ui, snap, snap.allCourseList[i - 1], i)
             }
             val scrollView = ui.scrollView
             val cardWidth = AppWidgetUtils.cardBoxPx(applicationContext, widgetId).first
@@ -172,8 +183,9 @@ class ScheduleAppWidgetService : RemoteViewsService() {
             return scrollView
         }
 
-        private fun initWeekPanel(ui: ScheduleUI, data: List<CourseBean>?, day: Int) {
-            val table = table ?: return
+        private fun initWeekPanel(ui: ScheduleUI, snap: WeekSnapshot, data: List<CourseBean>?, day: Int) {
+            val table = snap.table ?: return
+            val week = snap.week
             val ll = ui.content.getViewById(R.id.anko_ll_week_panel_0 + ui.dayMap[day] - 1) as FrameLayout?
                     ?: return
             ll.removeAllViews()
@@ -212,7 +224,7 @@ class ScheduleAppWidgetService : RemoteViewsService() {
 
                 val textView = TipTextView(applicationContext)
 
-                val box = ui.blockBoxOf(times, c.startNode, c.step, c.timeGroup)
+                val box = ui.blockBoxOf(snap.times, c.startNode, c.step, c.timeGroup)
                 val bounds = Rect(0, box.top, 1, box.top + box.height)
                 val covered = occupied.filter { Rect.intersects(it.first, bounds) }
                 if (covered.isNotEmpty()) {
@@ -227,14 +239,14 @@ class ScheduleAppWidgetService : RemoteViewsService() {
                 // 今天这一列、且此刻正在上的那一节：描边换成强调色（设计稿的"当前节次"标记），
                 // 让它在满屏同色块里被一眼认出来。判据走 DayWidgetSchedule.isOngoing ——
                 // 与日视图、下课提醒共用同一份"是不是正在上"，不在这里再写一遍时刻比较。
-                if (day == weekDay && DayWidgetSchedule.isOngoing(times, c) { courseclock.timetable.utils.CourseClock.nowMillis() }) {
+                if (day == snap.weekDay && DayWidgetSchedule.isOngoing(snap.times, c) { courseclock.timetable.utils.CourseClock.nowMillis() }) {
                     textView.accentStroke = true
                 }
 
                 textView.setPadding(dip(2))
 
                 if (c.color.isEmpty()) {
-                    c.color = "#${Integer.toHexString(ViewUtils.getCustomizedColor(applicationContext, c.id % 9))}"
+                    c.color = "#${Integer.toHexString(ViewUtils.getCustomizedColor(applicationContext, Math.floorMod(c.id, 9)))}"
                 }
 
                 if (isError) {
@@ -252,12 +264,12 @@ class ScheduleAppWidgetService : RemoteViewsService() {
                         txtSize = table.widgetItemTextSize,
                         txtColor = table.widgetCourseTextColor,
                         bgColor = ViewUtils.parseCourseColor(c.color,
-                                ViewUtils.getCustomizedColor(applicationContext, c.id % 9)),
-                        bgAlpha = alphaInt,
+                                ViewUtils.getCustomizedColor(applicationContext, Math.floorMod(c.id, 9))),
+                        bgAlpha = snap.alphaInt,
                         stroke = table.widgetStrokeColor
                 )
                 textView.setWidgetContent(c.courseName, c.room.orEmpty(),
-                        if (table.showTime) times.startOf(c) else "",
+                        if (table.showTime) snap.times.startOf(c) else "",
                         if (isOtherWeek) "非本周" else when (c.type) { 1 -> "单周"; 2 -> "双周"; else -> "" })
                 textView.notAttendCard = c.notAttend
 

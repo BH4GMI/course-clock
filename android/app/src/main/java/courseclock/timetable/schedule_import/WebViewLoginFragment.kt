@@ -120,9 +120,10 @@ class WebViewLoginFragment : BaseFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        arguments?.let {
-            url = it.getString("url")!!
-        }
+        // 参数缺 url 时不再 NPE（!!）或留 lateinit 到 startVisit 才炸：落成空串，
+        // 由 startVisit 明确结束——正常入口（newInstance）总会带上 url，这里是防
+        // 绕过 newInstance 的构造路径。
+        url = arguments?.getString("url") ?: ""
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?,
@@ -296,6 +297,13 @@ class WebViewLoginFragment : BaseFragment() {
             return
         }
         android.util.Log.d("SUES导入", "onPageFinished url=$url 等课表页=$suesExpectCourseTable")
+
+        // 落点已经不是统一身份认证页，说明这一轮登录（连同它的密码过期流程）已经走完：
+        // 「点过跳过」的账本翻篇。不重置的话，同一会话里稍后任何一次重新登录（会话过期、
+        // 再导入一次）都会被上一轮的计数直接判成"密码需要先修改"，看都不看一眼。
+        if (!url.contains("/cas/login")) {
+            suesSkipCount = 0
+        }
 
         // 每一跳都先验收上一跳的落点。落点不是预期的那一页，说明页面已经不受控，立刻退出自动。
         if (!suesExpectMet(url)) {
@@ -553,6 +561,11 @@ class WebViewLoginFragment : BaseFragment() {
     }
 
     private fun startVisit() {
+        if (url.isBlank()) {
+            android.util.Log.e("SUES导入", "WebViewLoginFragment 缺少 url 参数")
+            activity?.finish()
+            return
+        }
         binding.wvCourse.visibility = View.VISIBLE
         binding.llError.visibility = View.GONE
         binding.wvCourse.loadUrl(url)
@@ -564,11 +577,22 @@ class WebViewLoginFragment : BaseFragment() {
          * SUES 课表接口返回的 JSON 原文。
          *
          * 课表数据是独立接口给的 JSON，页面上渲染出来的表格反而不带楼宇分组，所以这里直接入库。
+         *
+         * 桥方法对 WebView 里**任何页面**可见（本页还开着混合内容，http 子帧同样能调），
+         * 而写库是它独有的能力：校验当前页是 WebVPN 改写形态的教学服务中心页才放行，
+         * 别的来源一律拒绝——不然任何一个能在这个 WebView 里跑脚本的页面都能伪造一份课表
+         * 直接入库并接管默认表。自动（suesArrive）与手动（右下角按钮）两条路的落点都满足
+         * 这个形态，校验不会误伤。
          */
         @JavascriptInterface
         fun showSuesData(json: String) {
             launch {
                 try {
+                    val currentUrl = _binding?.wvCourse?.url.orEmpty()
+                    if (!SUES_JXFW_URL.containsMatchIn(currentUrl)) {
+                        android.util.Log.w("SUES导入", "拒绝非教学服务中心页面的 showSuesData 调用：$currentUrl")
+                        return@launch
+                    }
                     val result = viewModel.importFromSues(json)
                     Toasty.success(requireActivity(),
                             "成功导入 ${result.courseCount} 门课程(ﾟ▽ﾟ)/\n已切换到导入的课表").show()

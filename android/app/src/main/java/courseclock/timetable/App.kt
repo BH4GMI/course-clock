@@ -76,7 +76,9 @@ class App : Application() {
             createNotificationChannel(this, CourseReminderNotifier.ONGOING_CHANNEL_ID, "课程状态",
                     NotificationManager.IMPORTANCE_LOW, showBadge = false)
         }
-        timetableWatcher = TimetableChangeWatcher(this)
+        timetableWatcher = TimetableChangeWatcher(this) {
+            CourseReminderScheduler.reschedule(it, refreshAllWidgets = true)
+        }
         renewReminderWindow()
         seedDefaultData()
         when (getPrefer().getInt(Const.KEY_DAY_NIGHT_THEME, 2)) {
