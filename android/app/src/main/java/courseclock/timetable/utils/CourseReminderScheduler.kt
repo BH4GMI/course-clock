@@ -140,10 +140,10 @@ object CourseReminderScheduler {
             setExact(alarmManager, CourseClock.nowMillis() + 1000, refreshTodayPendingIntent(appContext, refreshAllWidgets))
         }
 
-        // 下课倒计时只保留下一次该变的那一刻。它与上面两枚互不相干，所以放在最后单独接。
-        armNextCountdownRefresh(appContext)
+        // 先刷新状态通知（更新 lastStatusDisplayAt），再接倒计时刷新链，同刻触发时自动合并。
         CourseReminderNotifier.reconcileReminders(appContext)
         refreshStatus(appContext)
+        armNextCountdownRefresh(appContext)
 
         // 把 API 级别一并打出来：这台设备（HyperOS 3.0，装有 LSPosed 类兼容模块）在 **shell 里**
         // `getprop ro.build.version.sdk` / `release` 报 21 / 6.0.1 —— 那是模块改写出来的兼容值，
@@ -159,6 +159,9 @@ object CourseReminderScheduler {
                 "，精确闹钟=${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
                     "setExactAndAllowWhileIdle" else "setExact"}")
     }
+
+    @Volatile
+    private var lastStatusDisplayAt: Long = -1L
 
     private const val KEY_LAST_RESCHEDULE_AT = "last_reschedule_at"
     private const val KEY_LAST_REMINDER_COUNT_PREFIX = "last_reminder_count_"
@@ -196,6 +199,7 @@ object CourseReminderScheduler {
         cancelAlarm(alarmManager, countdownPendingIntent(context))
         cancelAlarm(alarmManager, statusPendingIntent(context))
         cancelAlarm(alarmManager, statusPendingIntent(context, boundary = true))
+        lastStatusDisplayAt = -1L
     }
 
     private fun defaultTableOrNull(context: Context): TableBean? =
@@ -209,9 +213,9 @@ object CourseReminderScheduler {
         val hasWidget = DAY_WIDGET_PROVIDERS.any { manager.getAppWidgetIds(ComponentName(appContext, it)).isNotEmpty() }
         // 小组件的课前/下课分钟链独立排程，不依赖通知是否开启。
         val next = if (hasWidget) nextCountdownInstant(appContext, true) else null
-        if (next == null) {
-            // 今天已经没有该变的时刻（或没有日视图实例）：取消原来那一枚，否则它会带着
-            // 旧时刻继续留在系统闹钟表里。
+        if (next == null || next == lastStatusDisplayAt) {
+            // 今天已经没有该变的时刻、没有日视图实例，或状态通知将在同一毫秒触发（由其顺带刷新小组件）：
+            // 取消冗余的倒计时闹钟，避免同刻双醒双查库。
             cancelAlarm(alarmManager, countdownPendingIntent(appContext))
             return
         }
@@ -667,16 +671,44 @@ object CourseReminderScheduler {
                 context.getPrefer().getStringSet(KEY_HIDDEN, emptySet()).orEmpty())
         CourseReminderNotifier.refreshOngoing(context, now, state)
         // 边界独立保留唤醒闹钟；不能让非唤醒的文字刷新链负责续排，否则休眠会丢失开课切换。
-        // 6:00 是常驻状态的展示边界：即使今日课程全部结束，也要在次日 6:00 准点唤起重算。
-        val boundaries = if (ongoing)
-            statusBoundaries(occurrences, now) + nextTriggerMillisAt(now, ONGOING_START_HOUR)
-        else emptyList()
+        // 6:00 是常驻状态的展示边界：仅当今天（06:00 前）或明天（06:00 后）确实有课时才排 6:00 唤醒闹钟，
+        // 无课日不白白唤醒休眠设备。
+        val boundaries = if (ongoing) {
+            val todayBounds = statusBoundaries(occurrences, now)
+            if (todayBounds.isNotEmpty()) {
+                todayBounds + nextTriggerMillisAt(now, ONGOING_START_HOUR)
+            } else {
+                val cal = Calendar.getInstance().apply { timeInMillis = now }
+                val beforeSix = cal.get(Calendar.HOUR_OF_DAY) < ONGOING_START_HOUR
+                val hasRelevantCourses = if (beforeSix) {
+                    occurrences.isNotEmpty()
+                } else {
+                    hasCoursesOnDay(context, startOfDayAfter(startOfDayMillis(now), 1))
+                }
+                if (hasRelevantCourses) listOf(nextTriggerMillisAt(now, ONGOING_START_HOUR)) else emptyList()
+            }
+        } else emptyList()
         val next = boundaries.minOrNull()
         if (next == null) cancelAlarm(manager, statusPendingIntent(context, boundary = true))
         else setExact(manager, next, statusPendingIntent(context, boundary = true))
         val displayAt = statusDisplayAt(state, now)
+        lastStatusDisplayAt = displayAt ?: -1L
         if (displayAt == null) cancelAlarm(manager, statusPendingIntent(context))
         else setExactDisplay(manager, displayAt, statusPendingIntent(context))
+    }
+
+    private fun hasCoursesOnDay(context: Context, dayStart: Long): Boolean {
+        val db = AppDatabase.getDatabase(context)
+        val table = defaultTableOrNull(context) ?: return false
+        val day = try {
+            dayOf(table.startDate, table.sundayFirst, dayStart)
+        } catch (e: ParseException) {
+            return false
+        }
+        if (day.week !in 1..table.maxWeek) return false
+        return db.courseDao()
+                .getCourseByDayOfTableSync(day.weekday, day.week, day.type, table.id)
+                .any { !it.notAttend }
     }
 
     fun statusBoundaries(occurrences: List<Occurrence>, now: Long): List<Long> = occurrences.flatMap {

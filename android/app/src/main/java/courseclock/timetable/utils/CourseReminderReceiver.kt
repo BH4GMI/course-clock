@@ -3,7 +3,6 @@ package courseclock.timetable.utils
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.PowerManager
 import android.util.Log
 import courseclock.timetable.utils.goAsync
 
@@ -56,7 +55,7 @@ class CourseReminderReceiver : BroadcastReceiver() {
                 // 重排要同步读三张表再循环几百枚 PendingIntent，goAsync + 协程把它挪出
                 // 广播的主线程；finish() 由扩展函数保证。
                 goAsync {
-                    CourseReminderScheduler.reschedule(context)
+                    CourseReminderScheduler.reschedule(context, refreshWidgets = false)
                     try {
                         AppWidgetUtils.refreshAllWidgets(context)
                     } catch (e: Exception) {
@@ -104,16 +103,15 @@ class CourseReminderReceiver : BroadcastReceiver() {
 
             CourseReminderScheduler.ACTION_REFRESH_STATUS -> goAsync {
                 CourseReminderScheduler.refreshStatus(context)
+                AppWidgetUtils.refreshTodayWidgets(context)
+                CourseReminderScheduler.armNextCountdownRefresh(context)
             }
 
             CourseReminderScheduler.ACTION_REFRESH_COUNTDOWN -> {
-                // 小组件的分钟刷新独立于通知状态链；息屏时跳过重绘，只续接下一次刷新。
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val interactive = pm?.isInteractive ?: true
+                // 小组件的分钟刷新独立于通知状态链；非唤醒 RTC 本身不打破深度休眠，
+                // 收到触发即刷新 RemoteViews，避免亮屏时显示数小时前的旧倒计时。
                 goAsync {
-                    if (interactive) {
-                        AppWidgetUtils.refreshTodayWidgets(context)
-                    }
+                    AppWidgetUtils.refreshTodayWidgets(context)
                     CourseReminderScheduler.armNextCountdownRefresh(context)
                 }
             }

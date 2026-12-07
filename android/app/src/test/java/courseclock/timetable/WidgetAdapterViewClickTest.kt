@@ -106,24 +106,16 @@ class WidgetAdapterViewClickTest {
     fun `日视图点击按契约挂载且预览保持静态`() {
         val utilsFile = File(moduleDir, "src/main/java/courseclock/timetable/utils/AppWidgetUtils.kt")
         val utils = stripComments(utilsFile.readText())
-        assertTrue("扫描目标跑偏了：${utilsFile.name} 里找不到日视图的 setRemoteAdapter(R.id.lv_course",
-                utils.contains("setRemoteAdapter(R.id.lv_course"))
-        // 根面板 + 列表模板，两层缺一就有一块点不进去：列表（AdapterView）自己吃触摸，
-        // 根面板的点击盖不到它；反过来模板也只对列表区域生效。
+        assertTrue("扫描目标跑偏了：${utilsFile.name} 里找不到日视图的 setImageViewBitmap(R.id.lv_course",
+                utils.contains("setImageViewBitmap(R.id.lv_course"))
+        assertTrue("日视图已改为直推 ImageView 位图，不应再走 setRemoteAdapter(R.id.lv_course",
+                !utils.contains("setRemoteAdapter(R.id.lv_course"))
         assertTrue("日视图根面板必须挂点击（表头/内边距区域的入口）",
                 utils.contains("setOnClickPendingIntent(R.id.rl_panel"))
-        assertTrue("日视图列表必须挂模板（课程区域的入口，AdapterView 只能这么挂）",
-                utils.contains("setPendingIntentTemplate(R.id.lv_course"))
+        assertTrue("日视图正文 ImageView 必须挂点击（课程区域的入口）",
+                utils.contains("setOnClickPendingIntent(R.id.lv_course"))
         assertTrue("点击必须指向桌面入口 ScheduleActivity（与图标同一条任务栈路径）",
                 utils.contains("ScheduleActivity::class.java"))
-
-        val serviceFile = File(moduleDir,
-                "src/main/java/courseclock/timetable/today_appwidget/TodayColorfulService.kt")
-        val service = stripComments(serviceFile.readText())
-        assertTrue("扫描目标跑偏了：${serviceFile.name} 里找不到 item_schedule_widget",
-                service.contains("R.layout.item_schedule_widget"))
-        assertTrue("行根布局必须挂 fillIn（没有它模板不生效、行不是可点项）",
-                service.contains("setOnClickFillInIntent(R.id.ll_contentPanel"))
 
         // 周视图保持纯展示：格子是整周课表，点进去落到"今天"反而突兀（见 AppWidgetUtils
         // 里周视图刷新处的说明）。

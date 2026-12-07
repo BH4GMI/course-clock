@@ -2,6 +2,18 @@
 
 本项目是单校定制的 fork，版本从 1.0 起算，不继承上游的编号。
 
+## 1.2.3
+
+- **日视图小组件直推位图重构**：
+  - 将日视图正文 `R.id.lv_course` 由 `ListView + RemoteViewsService` 改为普通 `ImageView`（`today_course_app_widget.xml`），由 `AppWidgetUtils` 通过 `TodayColorfulService.renderDayBitmap` 同步生成整卡位图并直接 `updateAppWidget` 原子推送，彻底解决 HyperOS 桌面在后台延迟/缓存集合视图导致倒计时不更新的问题，并消除每次刷新的跨进程服务绑定开销（实测桌面位图内存由 8.5 MB 降至 1.7 MB）。
+  - 同步更新 `WidgetAdapterViewClickTest` 点击契约守卫测试。
+- **闹钟调度与刷新优化**：
+  - 无课日不再排次日 `06:00` `RTC_WAKEUP` 唤醒闹钟（`CourseReminderScheduler.refreshStatus` 仅在今日 06:00 前有课或明日有课时才排 `REQUEST_STATUS_BOUNDARY`）。
+  - 合并同一毫秒触发的 `WAKEUP_REFRESH_STATUS` 与 `WAKEUP_REFRESH_COUNTDOWN` 闹钟，由状态刷新顺带刷新日视图小组件，避免课前 60 分钟内每分钟双闹钟双查库。
+  - 移除 `CourseReminderReceiver` 中 `ACTION_REFRESH_COUNTDOWN` 的息屏跳过判断（依靠 `AlarmManager.RTC` 本身不唤醒深度休眠），并在 `BOOT_COMPLETED` / `TIME_CHANGED` / `MY_PACKAGE_REPLACED` 中消除冗余的 1 秒后 `WAKEUP_REFRESH_TODAY` 唤醒闹钟。
+
+兼容说明：`minSdk 21` / `targetSdk 29` 不变；`versionCode` 升至 6。与 1.0 / 1.1 / 1.2 / 1.2.1 / 1.2.2 同一签名证书，可直接覆盖升级。
+
 ## 1.2.2
 
 - **小组件功耗与刷新调度优化**：

@@ -345,41 +345,30 @@ object AppWidgetUtils {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         val title = if (paint.measureText(fullTitle) <= availableWidth) fullTitle else date
-        val fullSummary = daySummary(dayContent ?: TodayColorfulService.loadDay(context, now))
+        val resolvedDay = dayContent ?: TodayColorfulService.loadDay(context, now)
+        val fullSummary = daySummary(resolvedDay)
         val summary = fullSummary.takeIf {
             paint.measureText(title) + paint.measureText(it) + 4 * metrics.density <= availableWidth
         }.orEmpty()
         mRemoteViews.setTextViewText(R.id.tv_date, title)
         mRemoteViews.setContentDescription(R.id.tv_date, "$fullTitle，$fullSummary")
         mRemoteViews.setTextViewText(R.id.tv_summary, summary)
-        // 点击入口：按一下小部件任意位置 → 打开主页（ScheduleActivity，与桌面图标同一条
-        // 任务栈路径，系统直接复用已有任务，见 AndroidManifest 里"入口与栈根合一"的说明）。
-        //
-        // 挂两层，合起来覆盖整张卡：
-        //   · setOnClickPendingIntent(R.id.rl_panel, …) —— 根面板。表头、内边距这些没有
-        //     子控件吃触摸的地方，触摸会冒泡回根视图自己的点击处理；
-        //   · setPendingIntentTemplate(R.id.lv_course, …) —— 课程列表。ListView 是
-        //     AdapterView，直接 setOnClickPendingIntent 会在**宿主**的 RemoteViews.apply
-        //     阶段抛 RuntimeException（provider 侧抓不到，桌面上永远显示「载入窗口小部件时
-        //     出现问题」，见 WidgetAdapterViewClickTest），集合型的原生做法就是容器挂模板、
-        //     行根布局挂 fillIn（见 TodayColorfulService.getViewAt）。列表自己会吃掉落在
-        //     它身上的触摸，根面板的点击盖不到这里，两层缺一就会有一块点不进去。
-        //
-        // ## 为什么现在敢挂：当初摘掉点击，是因为「添加小部件」选择器里点一下被 PendingIntent
-        // 吃掉、小部件放不到桌面上。恢复的依据与那次取舍的完整记录在 WidgetAdapterViewClickTest：
-        // 当前预览配置（只写 previewImage、不写 previewLayout）下，选择器只显示静态 PNG，
-        // 不会渲染这里发出去的 RemoteViews。如果哪天选择器又开始吃点击，第一嫌疑人是预览
-        // 配置（是不是加了 previewLayout），第二嫌疑才是这两行 PendingIntent。
         val openApp = PendingIntent.getActivity(context, 0,
                 Intent(context, ScheduleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 pendingIntentFlags())
         mRemoteViews.setOnClickPendingIntent(R.id.rl_panel, openApp)
-        mRemoteViews.setPendingIntentTemplate(R.id.lv_course, openApp)
+        mRemoteViews.setOnClickPendingIntent(R.id.lv_course, openApp)
 
-        // 只有一条列表，索引 0 就是表头那一天：日期与内容不可能再对不上。
-        mRemoteViews.setRemoteAdapter(R.id.lv_course, dayIntent(context, dayUri(appWidgetId)))
+        // 日视图只有一张整卡位图，直接通过 ImageView 原子更新，不再走 ListView + RemoteViewsService。
+        try {
+            val (bmp, desc) = TodayColorfulService.renderDayBitmap(context, appWidgetId, resolvedDay, now)
+            mRemoteViews.setImageViewBitmap(R.id.lv_course, bmp)
+            mRemoteViews.setContentDescription(R.id.lv_course, desc)
+        } catch (e: Exception) {
+            android.util.Log.e("AppWidgetUtils", "渲染日视图小组件失败", e)
+            mRemoteViews.setImageViewResource(R.id.lv_course, R.drawable.ic_schedule_empty)
+        }
         appWidgetManager.updateAppWidget(appWidgetId, mRemoteViews)
-        notifyCourseLists(appWidgetManager, appWidgetId, R.id.lv_course)
     }
 
     /**

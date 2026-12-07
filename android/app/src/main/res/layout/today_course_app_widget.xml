@@ -60,22 +60,16 @@
         tools:textColor="#83838C" />
 
     <!--
-        listSelector / cacheColorHint 显式置透明：ListView 在宿主（桌面）里是真正可触摸的视图，
-        不写这两条时按压会画出宿主主题自带的深色高亮（HyperOS 上就是表头下方那块"黑框"），
-        而且颜色完全由桌面主题决定、应用侧任何 drawable 都压不住它。布局 XML 里的显式属性
-        优先级高于宿主主题默认值，这在任何桌面上都成立。列表本身只有一行整段位图、
-        没有可滚内容，按压反馈不需要它来提供（点击入口见 AppWidgetUtils.refreshTodayWidget）。
+        正文使用单张 ImageView 直接承载整卡位图：日视图永远只有一张图，不需要 ListView 滚动，
+        也避免 HyperOS 桌面在后台延迟/缓存 RemoteViewsService 列表行位图。
     -->
-    <ListView
+    <ImageView
         android:id="@+id/lv_course"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_below="@id/tv_date"
         android:layout_marginTop="2dp"
-        android:divider="@null"
-        android:listSelector="@android:color/transparent"
-        android:cacheColorHint="@android:color/transparent"
-        android:overScrollMode="never"
-        android:scrollbars="none" />
+        android:scaleType="fitXY"
+        android:contentDescription="@null" />
 
 </RelativeLayout>

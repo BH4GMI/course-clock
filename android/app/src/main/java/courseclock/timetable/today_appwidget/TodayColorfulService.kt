@@ -50,6 +50,7 @@ class TodayColorfulService : RemoteViewsService() {
         // data URI 只剩实例身份（见 AppWidgetUtils.dayUri）：右上角箭头删除之后，
         // "这个实例在看哪一天"这个状态不存在了 —— 日视图只画今天。
         return TodayColorfulRemoteViewsFactory(
+                applicationContext,
                 intent?.data?.schemeSpecificPart?.toIntOrNull()
                         ?: AppWidgetManager.INVALID_APPWIDGET_ID)
     }
@@ -62,9 +63,12 @@ class TodayColorfulService : RemoteViewsService() {
             val listWidth: Int,
             val listHeight: Int)
 
-    internal inner class TodayColorfulRemoteViewsFactory(
+    internal class TodayColorfulRemoteViewsFactory(
+            private val applicationContext: Context,
             private val widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
     ) : RemoteViewsFactory {
+        private val resources get() = applicationContext.resources
+        private val packageName get() = applicationContext.packageName
         @Volatile
         private var snapshot = DaySnapshot(
                 DayContent(null, CourseTimes.of(emptyList()), emptyList(), emptyList(), emptyList(), false),
@@ -143,6 +147,28 @@ class TodayColorfulService : RemoteViewsService() {
             root.layout(0, 0, widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
             val list = root.findViewById<View>(R.id.lv_course)
             return maxOf(1, list.width) to maxOf(1, list.height)
+        }
+
+        internal fun renderBitmapAndDescription(day: DayContent, now: Long): Pair<Bitmap, String> {
+            snapshot = DaySnapshot(day, now)
+            renderSnapshot.set(snapshot)
+            return try {
+                val box = hostBoxPx()
+                val (width, height) = emptyCardSizePx(box)
+                val view = content(WidgetTheme.context(applicationContext), width, height, box)
+                val description = ArrayList<String>()
+                fun collect(node: View) {
+                    if (node is TextView) description.add(node.text.toString())
+                    if (node is ViewGroup) for (i in 0 until node.childCount) collect(node.getChildAt(i))
+                }
+                if (courses.isEmpty()) collect(view) else courses.forEach { course ->
+                    description.add(listOf(course.courseName, range(course), room(course),
+                            course.teacher.orEmpty(), status(course)).filter { it.isNotBlank() }.joinToString("，"))
+                }
+                bitmap(view, width, height) to description.joinToString("，")
+            } finally {
+                renderSnapshot.remove()
+            }
         }
 
         override fun getViewAt(position: Int): RemoteViews {
@@ -540,7 +566,7 @@ class TodayColorfulService : RemoteViewsService() {
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             row.addView(clock, LinearLayout.LayoutParams(clock.measuredWidth + dp(10), -1))
             val accent = if (ended) ContextCompat.getColor(context, R.color.widget_panel_text_secondary)
-                    else if (getPrefer().getBoolean(Const.KEY_DAY_WIDGET_COLOR, true))
+                    else if (applicationContext.getPrefer().getBoolean(Const.KEY_DAY_WIDGET_COLOR, true))
                         ViewUtils.parseCourseColor(course.color, 0xff2979ff.toInt())
                     else ContextCompat.getColor(context, R.color.colorPrimary)
             row.addView(View(context).apply { setBackgroundColor(accent) },
@@ -661,7 +687,7 @@ class TodayColorfulService : RemoteViewsService() {
                 root.addView(calendar, LinearLayout.LayoutParams(-1, 0, 1f))
             } else {
                 val messageView = label(context, message, font + 4, lines = 3).apply { gravity = Gravity.CENTER }
-                if (getPrefer().getBoolean(Const.KEY_SHOW_EMPTY_VIEW, true) &&
+                if (applicationContext.getPrefer().getBoolean(Const.KEY_SHOW_EMPTY_VIEW, true) &&
                         natural(messageView, width) + dp(56) <= height) {
                     root.addView(ImageView(context).apply { setImageResource(R.drawable.ic_schedule_empty) },
                             LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(12) })
@@ -742,6 +768,17 @@ class TodayColorfulService : RemoteViewsService() {
          * [TodayColorfulRemoteViewsFactory.onDataSetChanged] 与
          * [AppWidgetUtils.refreshTodayWidget] 都走它。
          */
+        internal fun renderDayBitmap(
+                context: Context,
+                widgetId: Int,
+                day: DayContent,
+                nowMillis: Long
+        ): Pair<Bitmap, String> {
+            val appContext = context.applicationContext ?: context
+            return TodayColorfulRemoteViewsFactory(appContext, widgetId)
+                    .renderBitmapAndDescription(day, nowMillis)
+        }
+
         internal fun loadDay(context: Context, nowMillis: Long): DayContent {
             val empty = CourseTimes.of(emptyList())
             val database = AppDatabase.getDatabase(context)
