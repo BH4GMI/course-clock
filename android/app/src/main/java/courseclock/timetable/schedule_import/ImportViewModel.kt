@@ -14,6 +14,7 @@ import courseclock.timetable.AppDatabase
 import courseclock.timetable.bean.*
 import courseclock.timetable.schedule_import.sues.SuesEamsImporter
 import courseclock.timetable.utils.CourseTimes
+import courseclock.timetable.utils.CourseUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -66,6 +67,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
      */
     suspend fun importFromSues(rawJson: String): SuesImportResult {
         val data = SuesEamsImporter.parse(rawJson)
+        validateSchedule(data.startDate, data.courseDetailList)
 
         // 整个导入是**一个事务**：调用方挂在 Activity 的 whenStarted 协程里，按 Home/息屏
         // 会在挂起点之间把协程取消；四步写库（时间表→节次→课表→课程）分开的话，取消落在
@@ -137,7 +139,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         // 这一步为止：入库前统一收敛成空串/默认分组，之后整条链路都只见到非空值。
         // 经可空局部量读一次再判断——直接对非空字段判空会被编译器当成恒假。
         // 节次时间缺失归一成 00:00 占位行：那是全工程"没有真实作息"的既定形状，
-        // 比 null 深入到 CourseReminderScheduler.minutesOfDay 才炸成 NPE 好得多。
+        // 比 null 深入到 ReminderTime.minutesOfDay 才炸成 NPE 好得多。
         timeDetails.forEach { detail ->
             val group: String? = detail.timeGroup
             if (group == null) detail.timeGroup = CourseTimes.DEFAULT_GROUP
@@ -167,9 +169,10 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         // 钳制到这条线的 3 倍，既不误伤任何合法文件，也不给恶意构造留面。
         table.maxWeek = table.maxWeek.coerceIn(1, MAX_TABLE_WEEKS)
         table.nodes = table.nodes.coerceIn(1, MAX_TABLE_NODES)
-        val timeTableId = timeTableDao.getMaxId() + 1
+        validateSchedule(table.startDate, courseDetailList)
         // 写库段同 importFromSues：一个事务兜住取消与崩溃，不留半截导入。
         dataBase.withTransaction {
+            val timeTableId = timeTableDao.getMaxId() + 1
             timeTable.id = timeTableId
             timeTable.name = "分享_" + timeTable.name
             // 老版本导出的文件里，默认分组是把三套上午时段合并写成的，同一节次会带好几行时间。
@@ -280,6 +283,15 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         return result
     }
 
+    private fun validateSchedule(date: String?, details: List<CourseDetailBean>) {
+        require(date != null && CourseUtils.validTermDate(date)) { "开学日期无效，请使用年-月-日格式" }
+        require(details.all {
+            it.day in 1..7 && it.type in 0..2 && it.startWeek in 1..MAX_TABLE_WEEKS &&
+                    it.endWeek in it.startWeek..MAX_TABLE_WEEKS && it.startNode in 1..MAX_TABLE_NODES &&
+                    it.step in 1..(MAX_TABLE_NODES - it.startNode + 1)
+        }) { "课程的星期、周次或节次超出有效范围" }
+    }
+
     private companion object {
         /** 分享文件的字节上限：仓库里的真实导出夹具约 9 KB，这里留了约 110 倍余量。 */
         const val MAX_SCHEDULE_BYTES = 1024 * 1024
@@ -288,7 +300,7 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
         const val PLACEHOLDER_TIME = "00:00"
 
         /** 外部课表文件的周次 / 节数上限：真实数据 ≤30，给到 3 倍仍不误伤任何合法文件。 */
-        const val MAX_TABLE_WEEKS = 90
+        const val MAX_TABLE_WEEKS = CourseUtils.MAX_WEEKS
 
         const val MAX_TABLE_NODES = 90
     }

@@ -91,9 +91,6 @@ object CourseReminderScheduler {
 
     const val WINDOW_DAYS = 7
 
-    val NEXT_DAY_HOUR = 0
-    val NEXT_DAY_MINUTE = 5
-
     /** 常驻状态通知从每天 6:00 起才展示今日课程，今日课程全部结束后撤销，不预告以后的日子。 */
     val ONGOING_START_HOUR = 6
 
@@ -115,19 +112,18 @@ object CourseReminderScheduler {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(ALARM_SERVICE) as AlarmManager
 
-        cancelAll(appContext, alarmManager)
-
         val now = CourseClock.nowMillis()
-        val nextDayAt = nextTriggerMillisAt(now)
+        val nextDayAt = ReminderTime.nextTriggerMillisAt(now)
+
+        // 同一 PendingIntent 自动替换旧闹钟。先续排跨天刷新，避免课程读库失败中断次日恢复。
+        setExact(alarmManager, nextDayAt, nextDayPendingIntent(appContext))
+        cancelCourseAndDisplayAlarms(appContext, alarmManager)
 
         val registered = if (appContext.getPrefer().getBoolean(Const.KEY_COURSE_REMIND, false)) {
             registerCourseReminders(appContext, alarmManager, now)
         } else {
             0
         }
-
-        // 任何情况下都注册且只注册这一枚跨天闹钟，闭环由它自己续期。
-        setExact(alarmManager, nextDayAt, nextDayPendingIntent(appContext))
 
         // 同上，无条件排一枚"立刻刷新视图"的一次性广播，让设置改完之后小部件马上显示新状态，
         // 不必等下一次跨天。这一枚同样必须是精确的：原先用 `set()`，真机上被 `power_pending`
@@ -154,7 +150,7 @@ object CourseReminderScheduler {
         // 会被推迟，正是本类要根治的那个缺陷，所以这里必须留一份不依赖 shell 的自证。
         appContext.getPrefer().edit().putLong(KEY_LAST_RESCHEDULE_AT, System.currentTimeMillis()).apply()
 
-        Log.i(TAG, "重排完成：课程提醒 $registered 枚，跨天闹钟 1 枚（${format(nextDayAt)}）" +
+        Log.i(TAG, "重排完成：课程提醒 $registered 枚，跨天闹钟 1 枚（${ReminderTime.format(nextDayAt)}）" +
                 "，SDK_INT=${Build.VERSION.SDK_INT}（release ${Build.VERSION.RELEASE}）" +
                 "，精确闹钟=${if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
                     "setExactAndAllowWhileIdle" else "setExact"}")
@@ -182,7 +178,7 @@ object CourseReminderScheduler {
         reschedule(appContext, refreshWidgets)
     }
 
-    private fun cancelAll(context: Context, alarmManager: AlarmManager) {
+    private fun cancelCourseAndDisplayAlarms(context: Context, alarmManager: AlarmManager) {
         val prefer = context.getPrefer()
         for (kind in ReminderKind.values()) {
             val prevCount = prefer.getInt(KEY_LAST_REMINDER_COUNT_PREFIX + kind.name, MAX_REMINDERS_PER_KIND)
@@ -194,7 +190,6 @@ object CourseReminderScheduler {
         prefer.edit().apply {
             ReminderKind.values().forEach { putInt(KEY_LAST_REMINDER_COUNT_PREFIX + it.name, 0) }
         }.apply()
-        cancelAlarm(alarmManager, nextDayPendingIntent(context))
         cancelAlarm(alarmManager, refreshTodayPendingIntent(context))
         cancelAlarm(alarmManager, countdownPendingIntent(context))
         cancelAlarm(alarmManager, statusPendingIntent(context))
@@ -244,7 +239,7 @@ object CourseReminderScheduler {
         val times = CourseTimes.ofPreferred(context, dataBase.timeDetailDao().getTimeListSync(table.timeTable),
                 dataBase.courseDao().getDetailOfTableSync(table.id))
         val now = CourseClock.nowMillis()
-        return countdownInstants(courses, times, startOfDayMillis(now), now, includeStart).firstOrNull()
+        return countdownInstants(courses, times, ReminderTime.startOfDayMillis(now), now, includeStart).firstOrNull()
     }
 
     private fun requestCodeOf(kind: ReminderKind, index: Int): Int =
@@ -288,11 +283,11 @@ object CourseReminderScheduler {
             Log.i(TAG, "上课与下课提醒都关着，本次只排跨天闹钟")
             return 0
         }
-        val todayStart = startOfDayMillis(now)
+        val todayStart = ReminderTime.startOfDayMillis(now)
 
         val alarms = ArrayList<ReminderAlarm>()
         for (dayOffset in -1 until WINDOW_DAYS) {
-            val dayStart = startOfDayAfter(todayStart, dayOffset)
+            val dayStart = ReminderTime.startOfDayAfter(todayStart, dayOffset)
             val day = try {
                 dayOf(table.startDate, table.sundayFirst, dayStart)
             } catch (e: ParseException) {
@@ -318,7 +313,7 @@ object CourseReminderScheduler {
         alarms.sortBy { it.triggerAt }
 
         // 下标**每类独立**：requestCode 是 `区段基址 + index`，用"排序后的全局下标"会让 END 的
-        // 下标挤进 START 的区段（两类差 256，全局下标一旦超过 256 就真的撞上），而 cancelAll
+        // 下标挤进 START 的区段（两类差 256，全局下标一旦超过 256 就真的撞上），而 cancelCourseAndDisplayAlarms
         // 只扫 0 until MAX_REMINDERS_PER_KIND，超出的那几枚永远取消不掉。
         val kindIndices = IntArray(ReminderKind.values().size)
         val newCounts = IntArray(ReminderKind.values().size)
@@ -441,7 +436,7 @@ object CourseReminderScheduler {
         val instants = sortedSetOf<Long>()
         for (course in courses) {
             val endTime = times.endOfNode(course.startNode + course.step - 1, course.timeGroup)
-            val endAt = reminderFreeze(endTime, dayStart, 0) ?: continue
+            val endAt = ReminderTime.reminderFreeze(endTime, dayStart, 0) ?: continue
             for (k in 0..COUNTDOWN_WINDOW_MINUTES) {
                 val at = endAt - k * 60_000L
                 if (at > now) {
@@ -449,7 +444,7 @@ object CourseReminderScheduler {
                 }
             }
             if (includeStart) {
-                val startAt = reminderFreeze(times.startOf(course), dayStart, 0) ?: continue
+                val startAt = ReminderTime.reminderFreeze(times.startOf(course), dayStart, 0) ?: continue
                 for (k in 0..START_COUNTDOWN_WINDOW_MINUTES) {
                     val at = startAt - k * 60_000L
                     if (at > now) {
@@ -469,7 +464,7 @@ object CourseReminderScheduler {
     }
 
     fun countdownMinutesLeft(endTime: String, now: Long): Long? {
-        val endAt = reminderFreeze(endTime, startOfDayMillis(now), 0) ?: return null
+        val endAt = ReminderTime.reminderFreeze(endTime, ReminderTime.startOfDayMillis(now), 0) ?: return null
         val remaining = remainingMinutes(endAt, now)
         return if (remaining in 1..COUNTDOWN_WINDOW_MINUTES.toLong()) remaining else null
     }
@@ -487,7 +482,7 @@ object CourseReminderScheduler {
                     ?.let { countdownText(it) }
 
     fun startCountdownMinutesLeft(startTime: String, now: Long): Long? {
-        val startAt = reminderFreeze(startTime, startOfDayMillis(now), 0) ?: return null
+        val startAt = ReminderTime.reminderFreeze(startTime, ReminderTime.startOfDayMillis(now), 0) ?: return null
         return remainingMinutes(startAt, now).takeIf { it > 0 }
     }
 
@@ -500,7 +495,7 @@ object CourseReminderScheduler {
 
     fun ongoingStateOf(courses: List<CourseBean>, times: CourseTimes, now: Long): OngoingState? {
         return stateOf(courses.filter { !it.notAttend }.mapNotNull {
-            occurrenceOf(it, times, startOfDayMillis(now))
+            occurrenceOf(it, times, ReminderTime.startOfDayMillis(now))
         }, now)
     }
 
@@ -527,8 +522,8 @@ object CourseReminderScheduler {
     }
 
     fun todayOccurrencesOf(occurrences: List<Occurrence>, now: Long): List<Occurrence> {
-        val dayStart = startOfDayMillis(now)
-        val dayEnd = startOfDayAfter(dayStart, 1)
+        val dayStart = ReminderTime.startOfDayMillis(now)
+        val dayEnd = ReminderTime.startOfDayAfter(dayStart, 1)
         return occurrences.filter { it.startAt >= dayStart && it.startAt < dayEnd }
     }
 
@@ -538,9 +533,9 @@ object CourseReminderScheduler {
             if (ongoingVisibleAt(now)) stateOf(todayOccurrencesOf(occurrences, now), now, hidden) else null
 
     fun occurrenceOf(course: CourseBean, times: CourseTimes, dayStart: Long): Occurrence? {
-        val start = reminderFreeze(times.startOf(course), dayStart, 0) ?: return null
+        val start = ReminderTime.reminderFreeze(times.startOf(course), dayStart, 0) ?: return null
         val endTime = times.endOfNode(course.startNode + course.step - 1, course.timeGroup)
-        val sameDayEnd = reminderFreeze(endTime, dayStart, 0)
+        val sameDayEnd = ReminderTime.reminderFreeze(endTime, dayStart, 0)
                 ?: return null
         if (sameDayEnd == start) {
             Log.w(TAG, "课程起止时间无效：${course.courseName}")
@@ -564,7 +559,7 @@ object CourseReminderScheduler {
         val times = CourseTimes.ofPreferred(context, db.timeDetailDao().getTimeListSync(table.timeTable),
                 db.courseDao().getDetailOfTableSync(table.id))
         return (-1..1).flatMap { offset ->
-            val dayStart = startOfDayAfter(now, offset)
+            val dayStart = ReminderTime.startOfDayAfter(now, offset)
             val day = try {
                 dayOf(table.startDate, table.sundayFirst, dayStart)
             } catch (e: ParseException) {
@@ -581,16 +576,16 @@ object CourseReminderScheduler {
     internal fun upcomingOccurrences(courses: List<CourseBean>, times: CourseTimes, table: TableBean,
                                      now: Long, hidden: Set<String> = emptySet()): List<Occurrence> {
         if (table.startDate.isBlank()) return emptyList()
-        val yesterday = startOfDayAfter(now, -1)
+        val yesterday = ReminderTime.startOfDayAfter(now, -1)
         return courses.filter { !it.notAttend && it.day in 1..7 }.flatMap { course ->
-            val firstDate = startOfDayAfter(yesterday, Math.floorMod(course.day - weekdayOf(yesterday), 7))
+            val firstDate = ReminderTime.startOfDayAfter(yesterday, Math.floorMod(course.day - ReminderTime.weekdayOf(yesterday), 7))
             val firstWeek = dayOf(table.startDate, table.sundayFirst, firstDate).week
             val firstAllowed = maxOf(1, course.startWeek, firstWeek)
             val lastAllowed = minOf(table.maxWeek, course.endWeek)
             val pending = ArrayList<Occurrence>()
             for (week in firstAllowed..lastAllowed) {
                 if (!course.inWeek(week)) continue
-                val occurrence = occurrenceOf(course, times, startOfDayAfter(firstDate, (week - firstWeek) * 7))
+                val occurrence = occurrenceOf(course, times, ReminderTime.startOfDayAfter(firstDate, (week - firstWeek) * 7))
                         ?: continue
                 if (occurrence.endAt <= now) continue
                 pending.add(occurrence)
@@ -607,7 +602,7 @@ object CourseReminderScheduler {
             val table = defaultTableOrNull(context) ?: return@Callable emptyList<Occurrence>()
             val times = CourseTimes.ofPreferred(context, db.timeDetailDao().getTimeListSync(table.timeTable),
                     db.courseDao().getDetailOfTableSync(table.id))
-            val dayStart = startOfDayMillis(now)
+            val dayStart = ReminderTime.startOfDayMillis(now)
             val day = try {
                 dayOf(table.startDate, table.sundayFirst, dayStart)
             } catch (e: ParseException) {
@@ -676,16 +671,16 @@ object CourseReminderScheduler {
         val boundaries = if (ongoing) {
             val todayBounds = statusBoundaries(occurrences, now)
             if (todayBounds.isNotEmpty()) {
-                todayBounds + nextTriggerMillisAt(now, ONGOING_START_HOUR)
+                todayBounds + ReminderTime.nextTriggerMillisAt(now, ONGOING_START_HOUR)
             } else {
                 val cal = Calendar.getInstance().apply { timeInMillis = now }
                 val beforeSix = cal.get(Calendar.HOUR_OF_DAY) < ONGOING_START_HOUR
                 val hasRelevantCourses = if (beforeSix) {
                     occurrences.isNotEmpty()
                 } else {
-                    hasCoursesOnDay(context, startOfDayAfter(startOfDayMillis(now), 1))
+                    hasCoursesOnDay(context, ReminderTime.startOfDayAfter(ReminderTime.startOfDayMillis(now), 1))
                 }
-                if (hasRelevantCourses) listOf(nextTriggerMillisAt(now, ONGOING_START_HOUR)) else emptyList()
+                if (hasRelevantCourses) listOf(ReminderTime.nextTriggerMillisAt(now, ONGOING_START_HOUR)) else emptyList()
             }
         } else emptyList()
         val next = boundaries.minOrNull()
@@ -760,89 +755,10 @@ object CourseReminderScheduler {
                 .values.map { it.first().copy(simultaneous = it.drop(1)) }.sortedBy { it.triggerAt }
     }
 
-    fun reminderFreeze(time: String, dayStart: Long, beforeMinutes: Int): Long? {
-        val minutes = minutesOfDay(time) ?: return null
-        return Calendar.getInstance().apply {
-            timeInMillis = dayStart
-            set(Calendar.HOUR_OF_DAY, minutes / 60)
-            set(Calendar.MINUTE, minutes % 60)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            add(Calendar.MINUTE, -beforeMinutes)
-        }.timeInMillis
-    }
-
     @Throws(ParseException::class)
     fun dayOf(startDate: String, sundayFirst: Boolean, basisMillis: Long): CourseDayInWeek {
         val week = CourseUtils.countWeek(startDate, sundayFirst, basisMillis)
         val weekday = CourseUtils.getWeekdayIntAt(basisMillis)
         return CourseDayInWeek(weekday, week, if (week % 2 == 0) 2 else 1, CourseUtils.getDayStr(weekday))
-    }
-
-    fun nextTriggerMillisAt(now: Long, hour: Int = NEXT_DAY_HOUR, minute: Int = NEXT_DAY_MINUTE): Long {
-        val calendar = Calendar.getInstance()
-        calendar.timeInMillis = now
-        calendar.set(Calendar.HOUR_OF_DAY, hour)
-        calendar.set(Calendar.MINUTE, minute)
-        calendar.set(Calendar.SECOND, 0)
-        calendar.set(Calendar.MILLISECOND, 0)
-        if (calendar.timeInMillis <= now) {
-            calendar.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return calendar.timeInMillis
-    }
-
-    fun minutesOfDay(startTime: String): Int? {
-        val parts = startTime.split(":")
-        if (parts.size < 2) {
-            return null
-        }
-        val hour = parts[0].trim().toIntOrNull() ?: return null
-        val minute = parts[1].trim().toIntOrNull() ?: return null
-        if (hour !in 0..23 || minute !in 0..59) {
-            return null
-        }
-        return hour * 60 + minute
-    }
-
-    fun clockOf(minutes: Int): String =
-            String.format(Locale.US, "%02d:%02d", minutes / 60, minutes % 60)
-
-    fun shouldSchedule(time: String, now: Long, beforeMinutes: Int): Boolean =
-            reminderFreeze(time, startOfDayMillis(now), beforeMinutes)?.let { it > now } ?: false
-
-    fun reminderMillisFor(times: List<String>, now: Long, beforeMinutes: Int): List<Long> {
-        val dayStart = startOfDayMillis(now)
-        return times.mapNotNull { reminderFreeze(it, dayStart, beforeMinutes) }
-                .filter { it > now }
-                .sorted()
-    }
-
-    fun startOfDayMillis(now: Long): Long {
-        val calendar = Calendar.getInstance()
-        calendar.timeInMillis = now
-        calendar.set(Calendar.HOUR_OF_DAY, 0)
-        calendar.set(Calendar.MINUTE, 0)
-        calendar.set(Calendar.SECOND, 0)
-        calendar.set(Calendar.MILLISECOND, 0)
-        return calendar.timeInMillis
-    }
-
-    fun startOfDayAfter(basisMillis: Long, days: Int): Long {
-        val calendar = Calendar.getInstance()
-        calendar.timeInMillis = basisMillis
-        calendar.add(Calendar.DAY_OF_YEAR, days)
-        calendar.set(Calendar.HOUR_OF_DAY, 0)
-        calendar.set(Calendar.MINUTE, 0)
-        calendar.set(Calendar.SECOND, 0)
-        calendar.set(Calendar.MILLISECOND, 0)
-        return calendar.timeInMillis
-    }
-
-    fun weekdayOf(millis: Long): Int = CourseUtils.getWeekdayIntAt(millis)
-
-    fun format(millis: Long): String {
-        val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        return format.format(millis)
     }
 }

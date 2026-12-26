@@ -62,6 +62,23 @@ class ImportFileRobustnessTest {
     }
 
     @Test
+    fun rejectedDatesDoNotReplaceDefaultTable() = runBlocking {
+        val source = javaClass.getResourceAsStream("/sues_345_conflict_test.wakeup_schedule")!!
+                .bufferedReader().use { it.readText() }
+        suspend fun importDate(date: String) {
+            val bytes = source.replace("2026-09-14", date).toByteArray()
+            viewModel.importFromFile(uriOf("date.wakeup_schedule", ByteArrayInputStream(bytes)))
+        }
+        importDate("2026-9-1")
+        val original = db.tableDao().getDefaultTableSync()!!
+        for (value in listOf("invalid-date", "2026-02-29", "2026-12-01extra")) {
+            assertTrue(runCatching { importDate(value) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(db.tableDao().getDefaultTableSync() == original)
+            assertTrue(courseclock.timetable.utils.CourseUtils.countWeek(value, false) == 0)
+        }
+    }
+
+    @Test
     fun 超过上限的文件被拒且一个字节都不入库() {
         val oversized = ByteArrayInputStream(ByteArray(MAX_SCHEDULE_BYTES + 1) { 'x'.code.toByte() })
         val error = runCatching {

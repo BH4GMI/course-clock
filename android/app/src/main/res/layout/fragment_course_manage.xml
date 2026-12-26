@@ -12,7 +12,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/page_background"
+
     tools:context=".schedule_manage.CourseManageFragment">
 
     <!-- 搜索胶囊：一张白卡 + 放大镜 + 输入行。实时过滤课程名 / 教师 / 教室。 -->

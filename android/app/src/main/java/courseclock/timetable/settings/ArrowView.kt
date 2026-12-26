@@ -21,6 +21,7 @@ class ArrowView(
         arrow: SettingRowArrow,
         @ColorInt color: Int,
         private val sizeDp: Int = 20) : View(context) {
+    constructor(context: Context) : this(context, SettingRowArrow.NAVIGATE, android.graphics.Color.GRAY)
 
     /**
      * 箭头种类，**可以改**。

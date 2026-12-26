@@ -141,7 +141,7 @@ class TodayColorfulService : RemoteViewsService() {
 
         internal fun emptyCardSizePx(widthPx: Int, heightPx: Int): Pair<Int, Int> {
             val inflater = LayoutInflater.from(applicationContext).cloneInContext(applicationContext)
-            val root = inflater.inflate(R.layout.today_course_app_widget, null)
+            val root = inflater.inflate(R.layout.today_course_app_widget, android.widget.FrameLayout(applicationContext), false)
             root.measure(View.MeasureSpec.makeMeasureSpec(widthPx.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(heightPx.coerceAtLeast(1), View.MeasureSpec.EXACTLY))
             root.layout(0, 0, widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
@@ -795,7 +795,7 @@ class TodayColorfulService : RemoteViewsService() {
                     database.courseDao().getDetailOfTableSync(table.id))
             val courses = coursesForDay(database.courseDao(), table, week,
                     CourseUtils.getWeekdayIntAt(nowMillis))
-                    .sortedBy { CourseReminderScheduler.minutesOfDay(times.startOf(it)) ?: Int.MAX_VALUE }
+                    .sortedBy { ReminderTime.minutesOfDay(times.startOf(it)) ?: Int.MAX_VALUE }
             return DayContent(table, times, courses,
                     DayWidgetSchedule.completedCourses(times, courses) { nowMillis },
                     DayWidgetSchedule.displayOrder(times, courses) { nowMillis },

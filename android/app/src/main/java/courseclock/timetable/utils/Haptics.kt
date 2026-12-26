@@ -33,7 +33,7 @@ import android.view.View
 object Haptics {
 
     /** 普通点击。 */
-    fun tap(view: View) = feedback(view, HapticFeedbackConstants.CONTEXT_CLICK, Build.VERSION_CODES.M)
+    fun tap(view: View) = if (Build.VERSION.SDK_INT >= 23) feedback(view, HapticFeedbackConstants.CONTEXT_CLICK, 23) else tick(view)
 
     /** 状态/视图切换：比 [tap] 轻一档。 */
     fun tick(view: View) = feedback(view, HapticFeedbackConstants.CLOCK_TICK, Build.VERSION_CODES.LOLLIPOP)

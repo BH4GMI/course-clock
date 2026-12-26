@@ -101,9 +101,6 @@ class WidgetProviderHostileInputTest {
 
     /**
      * 配置页被外部以"没有 extras"的方式拉起来时必须自己收场，而不是崩或留下空白页。
-     *
-     * 现在会更早结束：`onCreate` 顶部先同步判课表张数，测试库里是 0 张 → 直接 finish
-     * （连 `getAppWidgetInfo` 那条路都走不到）。分支变了，但对外可见的结论一样：结束自己。
      */
     @Test
     fun 缺extras启动小部件配置页会自行结束() {

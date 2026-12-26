@@ -25,7 +25,7 @@ object CourseClock : CourseTime() {
     private val commands = Mutex()
     private val alarmLock = Any()
     private val deadlines = mutableMapOf<PendingIntent, Long>()
-    private lateinit var context: Context
+    private lateinit var context: android.app.Application
     @Volatile private var timeline = Timeline(0, 0, 0.0, false)
     @Volatile override var revision: Long = 0
         private set
@@ -43,7 +43,7 @@ object CourseClock : CourseTime() {
     override fun nowMillis() = timeline.now(SystemClock.elapsedRealtime(), System.currentTimeMillis())
 
     override fun initialize(context: Context) {
-        this.context = context.applicationContext
+        this.context = context.applicationContext as android.app.Application
         val prefs = context.getSharedPreferences("time_lab", Context.MODE_PRIVATE)
         selectedSpeed = prefs.getFloat("speed", 10f).toDouble().coerceIn(0.25, 120.0)
         revision = prefs.getLong("revision", 0) + 1

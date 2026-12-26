@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -84,12 +83,12 @@ object CourseReminderNotifier {
             return
         }
         val preferences = context.getPrefer()
-        val day = CourseReminderScheduler.startOfDayMillis(now)
+        val day = ReminderTime.startOfDayMillis(now)
         val recordedDay = preferences.getLong(KEY_DELIVERED_DAY, 0)
         val delivered = if (recordedDay == day) preferences.getStringSet(KEY_DELIVERED, emptySet()).orEmpty() else emptySet()
         val previous = when (recordedDay) {
             day -> preferences.getStringSet(KEY_DELIVERED_PREVIOUS, emptySet()).orEmpty()
-            CourseReminderScheduler.startOfDayAfter(day, -1) -> preferences.getStringSet(KEY_DELIVERED, emptySet()).orEmpty()
+            ReminderTime.startOfDayAfter(day, -1) -> preferences.getStringSet(KEY_DELIVERED, emptySet()).orEmpty()
             else -> emptySet()
         }
         val pending = entries.filter { now in it.triggerAt until it.expiresAt && identity(it) !in delivered + previous }
@@ -126,9 +125,6 @@ object CourseReminderNotifier {
                 .setTimeoutAfter(if (CourseClock.simulated) CourseClock.timeoutUntil(entries.maxOf { it.expiresAt })
                         else entries.maxOf { it.expiresAt } - now)
                 .addAction(R.drawable.wakeup, "知道了", dismiss).setDeleteIntent(dismiss)
-                .addExtras(Bundle().apply {
-                    putParcelableArrayList(CourseReminderScheduler.EXTRA_ENTRIES, ArrayList(entries))
-                })
         if (silent) notification.setSilent(true)
         if (Build.VERSION.SDK_INT < 26) {
             notification.setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -195,7 +191,7 @@ object CourseReminderNotifier {
                 }, pendingIntentFlags())
         val hide = hideIntent(CourseReminderScheduler.ACTION_HIDE_STATUS)
         fun datedRange(entry: CourseReminderScheduler.Occurrence): String =
-                if (CourseReminderScheduler.startOfDayMillis(entry.startAt) == CourseReminderScheduler.startOfDayMillis(now))
+                if (ReminderTime.startOfDayMillis(entry.startAt) == ReminderTime.startOfDayMillis(now))
                     entry.timeRange()
                 else java.text.SimpleDateFormat("M月d日 ", java.util.Locale.CHINA).format(java.util.Date(entry.startAt)) + entry.timeRange()
         val detail = state.entries.joinToString("\n") {

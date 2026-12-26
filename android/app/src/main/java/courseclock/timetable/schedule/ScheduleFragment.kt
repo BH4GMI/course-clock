@@ -21,8 +21,10 @@ import courseclock.timetable.base_view.BaseFragment
 import courseclock.timetable.bean.CourseBean
 import courseclock.timetable.bean.TableBean
 import courseclock.timetable.utils.Const
+import courseclock.timetable.utils.CourseTimes
 import courseclock.timetable.utils.CourseUtils
 import courseclock.timetable.utils.Haptics
+import courseclock.timetable.utils.OverlapLayout
 import courseclock.timetable.utils.ViewUtils
 import courseclock.timetable.utils.getPrefer
 import courseclock.timetable.widget.TipTextView
@@ -35,9 +37,13 @@ class ScheduleFragment : BaseFragment() {
     private var weekDay = 1
     private lateinit var weekDate: List<String>
     private val viewModel by activityViewModels<ScheduleViewModel>()
-    private lateinit var ui: ScheduleUI
+    private var page: ScheduleUI? = null
+    private val ui: ScheduleUI get() = requireNotNull(page)
+    private var reused = false
     private lateinit var showCourseNumber: LiveData<Int>
     /** table 尚未加载时为 true；此时 ui 未初始化，生命周期回调必须短路。 */
+    private val palette by lazy { resources.getIntArray(R.array.customizedColors).let { if (it.isEmpty()) intArrayOf(0xff2979ff.toInt()) else it } }
+
     private var awaitingTable = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +62,9 @@ class ScheduleFragment : BaseFragment() {
         }
         awaitingTable = false
         weekDay = CourseUtils.getWeekdayInt()
-        ui = ScheduleUI(requireContext(), viewModel.table, if (week == viewModel.currentWeek) weekDay else -1,
+        val spare = if (week == viewModel.currentWeek) null else (activity as? ScheduleActivity)?.takeWeek()
+        reused = spare != null
+        page = spare ?: ScheduleUI(requireContext(), viewModel.table, if (week == viewModel.currentWeek) weekDay else -1,
                 times = viewModel.courseTimes)
         ui.showTimeDetail = requireContext().getPrefer().getBoolean(Const.KEY_SCHEDULE_DETAIL_TIME, true)
         showCourseNumber = viewModel.getShowCourseNumber(week)
@@ -84,7 +92,7 @@ class ScheduleFragment : BaseFragment() {
             }
             ui.setWeekAxisCell(column, "周" + viewModel.daysArray[i], date)
         }
-        if (viewModel.isTimeListReady() && viewModel.timeList.isNotEmpty()) {
+        if (!reused && viewModel.isTimeListReady() && viewModel.timeList.isNotEmpty()) {
             fillTimeColumn()
         }
         // 课程数据在**视图创建时**就挂上观察者，不等 onResume：ViewPager 的邻页（offscreen
@@ -158,9 +166,24 @@ class ScheduleFragment : BaseFragment() {
         }
     }
 
+    override fun onDestroyView() {
+        page?.let { old ->
+            // 释放上周的点击闭包和滚动位置，保留代价较高的节次、时间标签和星期轴。
+            for (column in 0 until 7) {
+                old.content.findViewById<FrameLayout>(R.id.anko_ll_week_panel_0 + column)?.removeAllViews()
+            }
+            old.root.findViewById<View>(R.id.anko_empty_view)?.let { old.root.removeView(it) }
+            old.content.visibility = View.VISIBLE
+            old.scrollView.scrollTo(0, 0)
+            (activity as? ScheduleActivity)?.releaseWeek(old)
+        }
+        page = null
+        super.onDestroyView()
+    }
+
     override fun onResume() {
         super.onResume()
-        if (awaitingTable || !::ui.isInitialized) return
+        if (awaitingTable || page == null) return
         // 设置页改的是 SharedPreferences，课表视图却是一次性搭好的：回到前台时同步一次，
         // 「课表显示虚线网格」「节数栏显示具体时间」「课表下方增加留白区域」才是当场生效。
         ui.applyPreferences()
@@ -182,7 +205,8 @@ class ScheduleFragment : BaseFragment() {
         ll.removeAllViews()
         if (data == null || data.isEmpty()) return
 
-        data class Slot(val course: CourseBean, val isOtherWeek: Boolean, val priority: Int)
+        data class Slot(val course: CourseBean, val isOtherWeek: Boolean, val priority: Int,
+                        val box: CourseTimes.BlockBox)
 
         val prepared = ArrayList<Slot>()
         for (c in data) {
@@ -203,31 +227,28 @@ class ScheduleFragment : BaseFragment() {
                 c.startNode = table.nodes
                 Toasty.info(requireContext(), R.string.error_course_node, Toast.LENGTH_LONG).show()
             }
-            if (c.startNode + c.step - 1 > table.nodes) {
+            if (c.step > table.nodes - c.startNode + 1) {
                 c.step = table.nodes - c.startNode + 1
                 Toasty.info(requireContext(), R.string.error_course_node, Toast.LENGTH_LONG).show()
             }
-            prepared.add(Slot(c, isOtherWeek, viewModel.overlapPriority(c, week)))
+            val box = ui.blockBoxOf(viewModel.courseTimes, c.startNode, c.step, c.timeGroup)
+            prepared.add(Slot(c, isOtherWeek, viewModel.overlapPriority(c, week), box))
         }
         if (prepared.isEmpty()) return
 
-        // 按优先级从高到低：先到的课程占住时间区间，重叠课程由详情切换入口展示。
-        // 不再做「露边叠卡」——上一版露边把非本周/免听的淡化整卡都摊在格子上，反而更糊。
-        val ordered = prepared.sortedBy { it.priority }
-        val winners = ArrayList<Slot>()
+        // 层叠排版：高优先级在上、同优先级长课垫底，被完全覆盖的课程（如同时间冲突）隐藏，
+        // 仅部分重叠的底层长课保留可见并裁掉被上层遮挡的区域，防止叠色与透字。
+        val conflicts = viewModel.conflictsForDay(data, week)
+        val placedList = OverlapLayout.layout(prepared.map {
+            OverlapLayout.Input(it, it.priority, it.box.top, it.box.height)
+        })
 
-        for (slot in ordered) {
-            val covered = winners.any { viewModel.coursesOverlap(it.course, slot.course) }
-            if (!covered) {
-                winners.add(slot)
-            }
-        }
-
-        // 先加隐藏块（INVISIBLE，不抢点击），再加赢家，保证赢家在上层。
-        for (item in ordered) {
+        // placedList 已按从底层到顶层排列，依次 addView 保证上层短课/高优先级课盖在底层之上。
+        for (placed in placedList) {
+            val item = placed.item
             val c = item.course
             val isOtherWeek = item.isOtherWeek
-            val isHidden = winners.none { it.course === c }
+            if (placed.hidden) continue
 
             val strBuilder = StringBuilder()
             if (c.notAttend) {
@@ -248,59 +269,51 @@ class ScheduleFragment : BaseFragment() {
                 strBuilder.insert(0, viewModel.courseTimes.startOfNode(c.startNode, c.timeGroup) + "\n")
             }
 
-            if (c.color.isEmpty()) {
-                c.color = "#${Integer.toHexString(ViewUtils.getCustomizedColor(requireActivity(), c.id % 9))}"
-            }
-
+            val fallback = palette[Math.floorMod(c.id % 9, palette.size)]
             val textView = TipTextView(requireContext())
             textView.setPadding(requireContext().dip(4))
             textView.init(
                     text = strBuilder.toString(),
                     txtSize = table.itemTextSize,
                     txtColor = table.courseTextColor,
-                    bgColor = ViewUtils.parseCourseColor(c.color,
-                            ViewUtils.getCustomizedColor(requireActivity(), c.id % 9)),
+                    bgColor = ViewUtils.parseCourseColor(c.color, fallback),
                     bgAlpha = viewModel.alphaInt,
                     stroke = table.strokeColor
             )
 
-            val box = ui.blockBoxOf(viewModel.courseTimes, c.startNode, c.step, c.timeGroup)
+            textView.occludedRanges = placed.occludedLocalRanges
+
             ll.addView(textView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                    box.height).apply {
+                    placed.height).apply {
                 gravity = Gravity.TOP
-                topMargin = box.top
+                topMargin = placed.top
             })
 
-            if (isHidden) {
-                // 被完全遮挡：不接收点击，可从重叠课程详情中选择。
-                textView.visibility = View.INVISIBLE
-            } else {
-                if (isOtherWeek) {
-                    textView.tipVisibility = TipTextView.TIP_OTHER_WEEK
-                } else if (c.notAttend) {
-                    textView.notAttendCard = true
-                }
+            if (isOtherWeek) {
+                textView.tipVisibility = TipTextView.TIP_OTHER_WEEK
+            } else if (c.notAttend) {
+                textView.notAttendCard = true
+            }
 
-                val overlaps = if (c.inWeek(week)) viewModel.getMultiCourse(week, day, c).count { it != c } else 0
-                if (overlaps > 0) {
-                    textView.showMultiTip = true
-                    textView.setOnClickListener {
-                        // 课表格子是这一屏最主要的目标：按下去立刻弹出详情，给一下明确回执。
-                        Haptics.tap(textView)
-                        MultiCourseFragment.newInstance(week, day, c)
-                                .show(parentFragmentManager, "multi")
-                    }
-                } else {
-                    textView.setOnClickListener {
-                        Haptics.tap(textView)
-                        try {
-                            CourseDetailFragment.newInstance(c, week)
-                                    .show(parentFragmentManager, "courseDetail")
-                        } catch (e: Exception) {
-                            Toasty.error(requireActivity().applicationContext,
-                                    "这条课程的数据有问题：${e.message ?: e.javaClass.simpleName}\n" +
-                                            "可在「多课表管理」里删除这节课后重新添加", Toasty.LENGTH_LONG).show()
-                        }
+            // 只在点开详情时收集和排序全部冲突课程。
+            if (c in conflicts) {
+                textView.showMultiTip = true
+                textView.setOnClickListener {
+                    // 课表格子是这一屏最主要的目标：按下去立刻弹出详情，给一下明确回执。
+                    Haptics.tap(textView)
+                    MultiCourseFragment.newInstance(week, day, c)
+                            .show(parentFragmentManager, "multi")
+                }
+            } else {
+                textView.setOnClickListener {
+                    Haptics.tap(textView)
+                    try {
+                        CourseDetailFragment.newInstance(c, week)
+                                .show(parentFragmentManager, "courseDetail")
+                    } catch (e: Exception) {
+                        Toasty.error(requireActivity().applicationContext,
+                                "这条课程的数据有问题：${e.message ?: e.javaClass.simpleName}\n" +
+                                        "可在「多课表管理」里删除这节课后重新添加", Toasty.LENGTH_LONG).show()
                     }
                 }
             }

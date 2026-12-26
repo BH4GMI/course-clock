@@ -1,6 +1,7 @@
 package courseclock.timetable.schedule_appwidget
 
 import android.app.Application
+import androidx.room.withTransaction
 import androidx.lifecycle.AndroidViewModel
 import courseclock.timetable.AppDatabase
 import courseclock.timetable.bean.AppWidgetBean
@@ -12,16 +13,10 @@ class WeekScheduleAppWidgetConfigViewModel(application: Application) : AndroidVi
     private val tableDao = dataBase.tableDao()
     private val widgetDao = dataBase.appWidgetDao()
 
-    suspend fun getDefaultTable(): TableBean? {
-        return tableDao.getDefaultTable()
-    }
-
-    suspend fun getTableById(id: Int): TableBean? {
-        return tableDao.getTableById(id)
-    }
-
-    suspend fun insertWeekAppWidgetData(appWidget: AppWidgetBean) {
-        widgetDao.insertAppWidget(appWidget)
+    suspend fun bindTable(widgetId: Int, tableId: Int): TableBean? = dataBase.withTransaction {
+        val table = tableDao.getTableById(tableId) ?: return@withTransaction null
+        widgetDao.insertAppWidget(AppWidgetBean(widgetId, 0, 0, tableId.toString()))
+        table
     }
 
     suspend fun getTableList(): List<TableSelectBean> {

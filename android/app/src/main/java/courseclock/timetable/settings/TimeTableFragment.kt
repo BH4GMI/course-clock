@@ -52,8 +52,11 @@ class TimeTableFragment : BaseFragment() {
         // 挂 fragment 生命周期的话每往返一次就多叠一个观察者，同一批数据会被处理 N 遍。
         viewModel.getTimeTableList().observe(viewLifecycleOwner, Observer {
             if (it == null) return@Observer
+            val previousSize = viewModel.timeTableList.size
             viewModel.timeTableList.clear()
             viewModel.timeTableList.addAll(it)
+            adapter.notifyItemRangeRemoved(0, previousSize)
+            adapter.notifyItemRangeInserted(0, viewModel.timeTableList.size)
             reloadSummariesThenNotify()
         })
 
@@ -70,7 +73,7 @@ class TimeTableFragment : BaseFragment() {
                 // 摘要算不出来（库被改坏等）不挡列表：行上显示「还没有设置作息」。
                 adapter.summaries = emptyMap()
             }
-            adapter.notifyDataSetChanged()
+            adapter.notifyItemRangeChanged(0, adapter.itemCount)
         }
     }
 
@@ -80,7 +83,7 @@ class TimeTableFragment : BaseFragment() {
         adapter.setOnItemClickListener { _, _, position ->
             adapter.selectedId = viewModel.timeTableList[position].id
             viewModel.selectedId = viewModel.timeTableList[position].id
-            adapter.notifyDataSetChanged()
+            adapter.notifyItemRangeChanged(0, adapter.itemCount)
         }
         adapter.setOnItemLongClickListener { _, _, position ->
             showRowActions(position)

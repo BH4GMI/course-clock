@@ -1,5 +1,6 @@
 package courseclock.timetable
 
+import courseclock.timetable.utils.ReminderTime
 import courseclock.timetable.bean.CourseBean
 import courseclock.timetable.bean.TimeDetailBean
 import courseclock.timetable.utils.CourseReminderScheduler
@@ -62,7 +63,7 @@ class CourseReminderSchedulerTest {
         val now = at(2024, 0, 1, 0, 4)
         val expected = dayStart(2024, 0, 1) + 5 * 60_000L
         assertEquals(60_000L, expected - now)
-        assertEquals(expected, CourseReminderScheduler.nextTriggerMillisAt(now))
+        assertEquals(expected, ReminderTime.nextTriggerMillisAt(now))
     }
 
     @Test
@@ -71,7 +72,7 @@ class CourseReminderSchedulerTest {
         val now = at(2024, 0, 1, 0, 6)
         val expected = dayStart(2024, 0, 2) + 5 * 60_000L
         assertEquals(23 * 60 + 59, (expected - now) / 60_000L)
-        assertEquals(expected, CourseReminderScheduler.nextTriggerMillisAt(now))
+        assertEquals(expected, ReminderTime.nextTriggerMillisAt(now))
     }
 
     @Test
@@ -80,7 +81,7 @@ class CourseReminderSchedulerTest {
         val now = at(2024, 0, 31, 23, 59)
         val expected = dayStart(2024, 1, 1) + 5 * 60_000L
         assertEquals(6, (expected - now) / 60_000L)
-        assertEquals(expected, CourseReminderScheduler.nextTriggerMillisAt(now))
+        assertEquals(expected, ReminderTime.nextTriggerMillisAt(now))
     }
 
     @Test
@@ -88,7 +89,7 @@ class CourseReminderSchedulerTest {
         // 正好等于 00:05:00 时不能再返回"现在"：排一个已经到点的闹钟会立刻触发，
         // 而这时它只该等第二天。
         val now = dayStart(2024, 0, 1) + 5 * 60_000L
-        assertEquals(now + oneDay, CourseReminderScheduler.nextTriggerMillisAt(now))
+        assertEquals(now + oneDay, ReminderTime.nextTriggerMillisAt(now))
     }
 
     @Test
@@ -97,7 +98,7 @@ class CourseReminderSchedulerTest {
         val now = at(2024, 1, 28, 23, 59)
         val expected = dayStart(2024, 1, 29) + 5 * 60_000L
         assertEquals(6, (expected - now) / 60_000L)
-        assertEquals(expected, CourseReminderScheduler.nextTriggerMillisAt(now))
+        assertEquals(expected, ReminderTime.nextTriggerMillisAt(now))
     }
 
     @Test
@@ -105,7 +106,7 @@ class CourseReminderSchedulerTest {
         // 任意时刻调用都必须严格晚于此刻，否则闹钟会立刻触发、形成死循环。
         var now = at(2024, 0, 1, 0, 0)
         repeat(48) {
-            val next = CourseReminderScheduler.nextTriggerMillisAt(now)
+            val next = ReminderTime.nextTriggerMillisAt(now)
             assertTrue("now=$now next=$next", next > now)
             assertTrue("跨度必须在一分钟内到一天之间：${next - now}", next - now <= oneDay)
             now += 30 * 60_000L
@@ -118,49 +119,49 @@ class CourseReminderSchedulerTest {
     fun courseIsScheduledWhileItsReminderIsStillAhead() {
         // 08:00 上课、提前 20 分钟 → 触发时刻 07:40；此刻 07:39，还差一分钟，要排。
         val now = at(2024, 0, 1, 7, 39)
-        assertEquals("07:40", CourseReminderScheduler.clockOf(8 * 60 - 20))
+        assertEquals("07:40", ReminderTime.clockOf(8 * 60 - 20))
         assertEquals(dayStart(2024, 0, 1) + (8 * 60 - 20) * 60_000L,
-                CourseReminderScheduler.reminderFreeze("08:00", dayStart(2024, 0, 1), 20))
-        assertTrue(CourseReminderScheduler.shouldSchedule("08:00", now, 20))
+                ReminderTime.reminderFreeze("08:00", dayStart(2024, 0, 1), 20))
+        assertTrue(ReminderTime.shouldSchedule("08:00", now, 20))
     }
 
     @Test
     fun courseExactlyAtItsReminderInstantIsNotScheduled() {
         // 此刻正好是触发时刻 07:40：算已经到点，不排 —— 排一个"现在触发"的精确闹钟没有意义。
         val now = dayStart(2024, 0, 1) + (8 * 60 - 20) * 60_000L
-        assertEquals(now, CourseReminderScheduler.reminderFreeze("08:00", dayStart(2024, 0, 1), 20))
-        assertFalse(CourseReminderScheduler.shouldSchedule("08:00", now, 20))
+        assertEquals(now, ReminderTime.reminderFreeze("08:00", dayStart(2024, 0, 1), 20))
+        assertFalse(ReminderTime.shouldSchedule("08:00", now, 20))
     }
 
     @Test
     fun courseOneMinutePastItsReminderInstantIsNotScheduled() {
         // 07:41，触发时刻已过一分钟。
         val now = dayStart(2024, 0, 1) + (8 * 60 - 19) * 60_000L
-        assertFalse(CourseReminderScheduler.shouldSchedule("08:00", now, 20))
+        assertFalse(ReminderTime.shouldSchedule("08:00", now, 20))
     }
 
     @Test
     fun courseExactlyAtItsClassTimeButPastReminderIsNotScheduled() {
         // 正好 08:00 上课：触发时刻 07:40 早已过去，不能再排（否则 08:00 才收到"该上课了"）。
         val now = dayStart(2024, 0, 1) + 8 * 60 * 60_000L
-        assertFalse(CourseReminderScheduler.shouldSchedule("08:00", now, 20))
+        assertFalse(ReminderTime.shouldSchedule("08:00", now, 20))
     }
 
     @Test
     fun zeroLeadTimeSchedulesOnlyBeforeTheClassStarts() {
         // 提前 0 分钟：07:59 要排，08:00 整不排。
-        assertTrue(CourseReminderScheduler.shouldSchedule("08:00", at(2024, 0, 1, 7, 59), 0))
-        assertFalse(CourseReminderScheduler.shouldSchedule("08:00", at(2024, 0, 1, 8, 0), 0))
+        assertTrue(ReminderTime.shouldSchedule("08:00", at(2024, 0, 1, 7, 59), 0))
+        assertFalse(ReminderTime.shouldSchedule("08:00", at(2024, 0, 1, 8, 0), 0))
     }
 
     @Test
     fun missingOrMalformedStartTimeIsNeverScheduled() {
         val now = at(2024, 0, 1, 7, 0)
         for (bad in listOf("", " ", "08", "aa:bb", "24:00", "08:60", "-1:00", "8:xx", ":30", "08:")) {
-            assertNull("「$bad」不该解析出时刻", CourseReminderScheduler.minutesOfDay(bad))
+            assertNull("「$bad」不该解析出时刻", ReminderTime.minutesOfDay(bad))
             assertNull("「$bad」不该换算出提醒时刻",
-                    CourseReminderScheduler.reminderFreeze(bad, dayStart(2024, 0, 1), 20))
-            assertFalse("「$bad」不该被排闹钟", CourseReminderScheduler.shouldSchedule(bad, now, 20))
+                    ReminderTime.reminderFreeze(bad, dayStart(2024, 0, 1), 20))
+            assertFalse("「$bad」不该被排闹钟", ReminderTime.shouldSchedule(bad, now, 20))
         }
     }
 
@@ -168,18 +169,18 @@ class CourseReminderSchedulerTest {
     fun clockStringWithTrailingSecondsIsAcceptedLeniently() {
         // 有意的宽松：只认「时:分」前缀，后面多出来的段直接忽略，绝不抛异常。
         // 时间串来自数据库（恒为 HH:mm），对纯计算做字符串校验只会把"数据脏一点"升级成崩溃。
-        assertEquals(480, CourseReminderScheduler.minutesOfDay("08:00:00"))
-        assertEquals(495, CourseReminderScheduler.minutesOfDay("08:15:00"))
+        assertEquals(480, ReminderTime.minutesOfDay("08:00:00"))
+        assertEquals(495, ReminderTime.minutesOfDay("08:15:00"))
     }
 
     @Test
     fun minutesOfDayParsesStandardClockStrings() {
-        assertEquals(0, CourseReminderScheduler.minutesOfDay("00:00"))
-        assertEquals(495, CourseReminderScheduler.minutesOfDay("08:15"))
-        assertEquals(875, CourseReminderScheduler.minutesOfDay("14:35"))
-        assertEquals(1439, CourseReminderScheduler.minutesOfDay("23:59"))
-        assertEquals("08:15", CourseReminderScheduler.clockOf(495))
-        assertEquals("00:05", CourseReminderScheduler.clockOf(5))
+        assertEquals(0, ReminderTime.minutesOfDay("00:00"))
+        assertEquals(495, ReminderTime.minutesOfDay("08:15"))
+        assertEquals(875, ReminderTime.minutesOfDay("14:35"))
+        assertEquals(1439, ReminderTime.minutesOfDay("23:59"))
+        assertEquals("08:15", ReminderTime.clockOf(495))
+        assertEquals("00:05", ReminderTime.clockOf(5))
     }
 
     // ---- 没有剩余课程时不产生提醒闹钟 ----
@@ -187,7 +188,7 @@ class CourseReminderSchedulerTest {
     @Test
     fun noCoursesMeansNoReminderAlarms() {
         val now = at(2024, 0, 1, 7, 0)
-        assertTrue(CourseReminderScheduler.reminderMillisFor(emptyList(), now, 20).isEmpty())
+        assertTrue(ReminderTime.reminderMillisFor(emptyList(), now, 20).isEmpty())
     }
 
     @Test
@@ -196,14 +197,14 @@ class CourseReminderSchedulerTest {
         // 这一天剩下的唤醒代价就只有那枚跨天闹钟。
         val now = at(2024, 0, 1, 18, 0)
         val startTimes = listOf("08:15", "09:55", "13:20", "15:00", "16:35")
-        assertTrue(CourseReminderScheduler.reminderMillisFor(startTimes, now, 20).isEmpty())
+        assertTrue(ReminderTime.reminderMillisFor(startTimes, now, 20).isEmpty())
     }
 
     @Test
     fun coursesWithoutTimesDoNotProduceAlarms() {
         // 作息表缺行时 startOfNode/endOfNode 返回空串，不能因此排出一个"零点上课"的闹钟。
         val now = at(2024, 0, 1, 7, 0)
-        assertTrue(CourseReminderScheduler.reminderMillisFor(listOf("", "", ""), now, 20).isEmpty())
+        assertTrue(ReminderTime.reminderMillisFor(listOf("", "", ""), now, 20).isEmpty())
     }
 
     @Test
@@ -215,8 +216,8 @@ class CourseReminderSchedulerTest {
                 dayStart(2024, 0, 1) + (13 * 60 + 20 - 20) * 60_000L,
                 dayStart(2024, 0, 1) + (15 * 60 - 20) * 60_000L
         )
-        assertEquals(expected, CourseReminderScheduler.reminderMillisFor(startTimes, now, 20))
-        assertEquals(2, CourseReminderScheduler.reminderMillisFor(startTimes, now, 20).size)
+        assertEquals(expected, ReminderTime.reminderMillisFor(startTimes, now, 20))
+        assertEquals(2, ReminderTime.reminderMillisFor(startTimes, now, 20).size)
     }
 
     // ---- 上下课各一次 + 分组感知 ----
@@ -271,10 +272,10 @@ class CourseReminderSchedulerTest {
             startEnabled: Boolean = true,
             endEnabled: Boolean = true
     ): List<Triple<String, CourseReminderScheduler.ReminderKind, Long>> {
-        val todayStart = CourseReminderScheduler.startOfDayMillis(now)
+        val todayStart = ReminderTime.startOfDayMillis(now)
         val result = ArrayList<Triple<String, CourseReminderScheduler.ReminderKind, Long>>()
         for (dayOffset in 0 until CourseReminderScheduler.WINDOW_DAYS) {
-            val dayStart = CourseReminderScheduler.startOfDayAfter(todayStart, dayOffset)
+            val dayStart = ReminderTime.startOfDayAfter(todayStart, dayOffset)
             val day = CourseReminderScheduler.dayOf(startDate, false, dayStart)
             val todays = coursesOn(day)
             for (alarm in CourseReminderScheduler.alarmsForDay(
@@ -383,8 +384,8 @@ class CourseReminderSchedulerTest {
     fun zeroLeadTimeForEndReminderFiresExactlyAtClassEnd() {
         // 下课提前 0 分钟：正好等于下课时刻算已到点、不排；早一分钟才排。
         // 08:15-09:35 的课，下课 09:35：now = 09:34 排，now = 09:35 不排。
-        assertEquals(true, CourseReminderScheduler.shouldSchedule("09:35", at(2024, 2, 13, 9, 34), 0))
-        assertEquals(false, CourseReminderScheduler.shouldSchedule("09:35", at(2024, 2, 13, 9, 35), 0))
+        assertEquals(true, ReminderTime.shouldSchedule("09:35", at(2024, 2, 13, 9, 34), 0))
+        assertEquals(false, ReminderTime.shouldSchedule("09:35", at(2024, 2, 13, 9, 35), 0))
     }
 
     @Test
@@ -531,22 +532,22 @@ class CourseReminderSchedulerTest {
     fun startOfDayAfterUsesCalendarArithmetic() {
         // 按天推进必须走 Calendar：固定 86400000 毫秒在夏令时切换日会算到前一天 23:00。
         // 这里验证它每步都落在整点零点上，且 7 步恰好跨到下一周的同一星期几。
-        val base = CourseReminderScheduler.startOfDayMillis(at(2024, 2, 6, 12, 0))
+        val base = ReminderTime.startOfDayMillis(at(2024, 2, 6, 12, 0))
         assertEquals(dayStart(2024, 2, 6), base)
-        assertEquals(dayStart(2024, 2, 7), CourseReminderScheduler.startOfDayAfter(base, 1))
-        assertEquals(dayStart(2024, 2, 12), CourseReminderScheduler.startOfDayAfter(base, 6))
-        assertEquals(dayStart(2024, 2, 13), CourseReminderScheduler.startOfDayAfter(base, 7))
+        assertEquals(dayStart(2024, 2, 7), ReminderTime.startOfDayAfter(base, 1))
+        assertEquals(dayStart(2024, 2, 12), ReminderTime.startOfDayAfter(base, 6))
+        assertEquals(dayStart(2024, 2, 13), ReminderTime.startOfDayAfter(base, 7))
         // 7 天后是同一个星期几。
-        assertEquals(CourseReminderScheduler.weekdayOf(base), CourseReminderScheduler.weekdayOf(
-                CourseReminderScheduler.startOfDayAfter(base, 7)))
+        assertEquals(ReminderTime.weekdayOf(base), ReminderTime.weekdayOf(
+                ReminderTime.startOfDayAfter(base, 7)))
     }
 
     @Test
     fun weekdayMappingMatchesTheAppConvention() {
         // 周一 = 1 … 周日 = 7，与 CourseUtils.getWeekdayInt 的口径一致。
-        assertEquals(3, CourseReminderScheduler.weekdayOf(at(2024, 2, 6, 12, 0)))  // 周三
-        assertEquals(7, CourseReminderScheduler.weekdayOf(at(2024, 2, 10, 12, 0))) // 周日
-        assertEquals(1, CourseReminderScheduler.weekdayOf(at(2024, 2, 11, 12, 0))) // 周一
+        assertEquals(3, ReminderTime.weekdayOf(at(2024, 2, 6, 12, 0)))  // 周三
+        assertEquals(7, ReminderTime.weekdayOf(at(2024, 2, 10, 12, 0))) // 周日
+        assertEquals(1, ReminderTime.weekdayOf(at(2024, 2, 11, 12, 0))) // 周一
     }
 
     @Test
@@ -832,7 +833,7 @@ class CourseReminderSchedulerTest {
 
     @Test
     fun todayOngoingStateWaitsUntilSixToAppear() {
-        val dayStart = CourseReminderScheduler.startOfDayMillis(at(2024, 2, 13, 12, 0))
+        val dayStart = ReminderTime.startOfDayMillis(at(2024, 2, 13, 12, 0))
         val occurrences = listOfNotNull(
                 CourseReminderScheduler.occurrenceOf(countdownCourse, courseTimes, dayStart))
         assertNull("6:00 之前不展示常驻状态",
@@ -843,8 +844,8 @@ class CourseReminderSchedulerTest {
 
     @Test
     fun todayOngoingStateCancelsAfterAllTodayClassesEvenIfTomorrowHasCourses() {
-        val today = CourseReminderScheduler.startOfDayMillis(at(2024, 2, 13, 12, 0))
-        val nextDay = CourseReminderScheduler.startOfDayAfter(today, 1)
+        val today = ReminderTime.startOfDayMillis(at(2024, 2, 13, 12, 0))
+        val nextDay = ReminderTime.startOfDayAfter(today, 1)
         val occurrences = listOfNotNull(
                 CourseReminderScheduler.occurrenceOf(countdownCourse, courseTimes, today),
                 CourseReminderScheduler.occurrenceOf(weekly(9, "次日课", 3, 8), courseTimes, nextDay))

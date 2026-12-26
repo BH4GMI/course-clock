@@ -18,7 +18,7 @@
         android:ellipsize="end"
         android:fontFamily="sans-serif-medium"
         android:maxLines="1"
-        android:text="8月9日"
+        android:text="@string/label_schedule_app_widget_49"
         android:textSize="16sp"
         android:textStyle="bold" />
 
@@ -35,7 +35,7 @@
         android:ellipsize="middle"
         android:fontFamily="sans-serif-medium"
         android:singleLine="true"
-        android:text="我的课表 | 第1周    周四"
+        android:text="@string/label_schedule_app_widget_50"
         android:textSize="12sp"
         android:textStyle="bold" />
 

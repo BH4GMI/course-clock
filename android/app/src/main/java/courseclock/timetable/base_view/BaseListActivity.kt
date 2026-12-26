@@ -48,7 +48,7 @@ abstract class BaseListActivity : BaseActivity() {
         setBackgroundColor(ContextCompat.getColor(context, R.color.page_background))
 
         val outValue = TypedValue()
-        theme.resolveAttribute(R.attr.selectableItemBackgroundBorderless, outValue, true)
+        theme.resolveAttribute(androidx.appcompat.R.attr.selectableItemBackgroundBorderless, outValue, true)
 
         mRecyclerView = RecyclerView(context, null, R.attr.verticalRecyclerViewStyle).apply {
             overScrollMode = OVER_SCROLL_NEVER
@@ -93,13 +93,13 @@ abstract class BaseListActivity : BaseActivity() {
         addView(LinearLayoutCompat(context).apply {
             id = R.id.anko_layout
             setPadding(0, getStatusBarHeight(), 0, 0)
-            setBackgroundColor(styledColor(R.attr.colorSurface))
+            setBackgroundColor(styledColor(com.google.android.material.R.attr.colorSurface))
 
             addView(AppCompatImageButton(context).apply {
                 setImageResource(R.drawable.ic_back)
                 setBackgroundResource(outValue.resourceId)
                 setPadding(dip(8))
-                setColorFilter(styledColor(R.attr.colorOnBackground))
+                setColorFilter(styledColor(com.google.android.material.R.attr.colorOnBackground))
                 setOnClickListener {
                     // 设置页/课表管理页的左上角返回，同样要有触感回执。
                     courseclock.timetable.utils.Haptics.tap(this)
@@ -125,8 +125,7 @@ abstract class BaseListActivity : BaseActivity() {
                     gravity = Gravity.CENTER
                     setBackgroundResource(outValue.resourceId)
                     setOnClickListener {
-                        when (searchView.visibility) {
-                            View.GONE -> {
+                        if (searchView.visibility == View.GONE) {
                                 mainTitle.visibility = View.GONE
                                 searchView.visibility = View.VISIBLE
                                 setTextColor(ContextCompat.getColor(context, R.color.colorAccent))
@@ -135,7 +134,6 @@ abstract class BaseListActivity : BaseActivity() {
                                 searchView.requestFocus()
                                 (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                                         .showSoftInput(searchView, 0)
-                            }
                         }
                     }
                 }, LinearLayoutCompat.LayoutParams(LinearLayoutCompat.LayoutParams.WRAP_CONTENT, dip(48)).apply {

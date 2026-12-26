@@ -124,21 +124,22 @@ def discoverKeyAlias(String storePath, String password) {
 }
 
 android {
-    namespace 'courseclock.timetable'
-    compileSdk 36
+    namespace = 'courseclock.timetable'
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
     defaultConfig {
-        applicationId 'courseclock.timetable'
-        minSdk 21
-        targetSdk 29
+        applicationId = 'courseclock.timetable'
+        minSdk = 21
+        targetSdk = 29
         // 新包名即新血统：不继承上游的 90 / 3.621，从 1 / 1.0 起算。
-        // 1.2.3：日视图改用 ImageView 直推位图彻底解决桌面延迟刷新、无课日跳过 06:00 唤醒与同刻闹钟合并；
+        // 1.2.4：修复重叠课程显示问题，完善课表数据保护。
         // versionCode 必须递增以区分二进制。
-        versionCode 6
-        versionName "1.2.3"
+        versionCode = 7
+        versionName = "1.2.4"
         // 依赖/单测：Robolectric 让单测拿到真的 Context / AlarmManager / NotificationManager
         // ——提醒链路里那些需要真 Context 的缺陷纯函数单测碰不到，只有真机跑才暴露。
         // 版本依据官方兼容表：4.16 支持 API 23→36；测试用 @Config(sdk = [29]) 与 targetSdk 对齐。
@@ -189,13 +190,13 @@ android {
     buildTypes {
         simulation {
             initWith debug
-            applicationIdSuffix '.test'
-            versionNameSuffix '-test'
+            applicationIdSuffix = '.test'
+            versionNameSuffix = '-test'
             matchingFallbacks = ['debug']
         }
         release {
-            minifyEnabled true
-            shrinkResources true
+            minifyEnabled = true
+            shrinkResources = true
             proguardFile 'proguard-android.txt'
             proguardFile 'proguard-rules.pro'
             if (releaseStorePath && releaseKeyAlias && releasePassword) {
@@ -210,8 +211,8 @@ android {
     }
 
     buildFeatures {
-        viewBinding true
-        buildConfig true
+        viewBinding = true
+        buildConfig = true
     }
 
     kotlinOptions {
@@ -219,9 +220,7 @@ android {
     }
 
     lint {
-        // 存量问题记录在 lint-baseline.xml，新增问题挡在提交前——与"不关闭校验"的原则对齐。
-        baseline = file("lint-baseline.xml")
-        abortOnError true
+        abortOnError = true
     }
 }
 
@@ -229,6 +228,7 @@ dependencies {
     def lifecycle_version = "2.2.0"
     def room_version = "2.6.1"
 
+    implementation 'androidx.exifinterface:exifinterface:1.3.7'
     implementation 'androidx.core:core-ktx:1.12.0'
     implementation "androidx.appcompat:appcompat:1.2.0-alpha02"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3"
@@ -244,7 +244,7 @@ dependencies {
     implementation "androidx.room:room-runtime:$room_version"
     implementation "androidx.room:room-ktx:$room_version"
     kapt "androidx.room:room-compiler:$room_version"
-    implementation 'com.github.GrenderG:Toasty:1.4.2'
+    implementation 'com.github.GrenderG:Toasty:1.5.2'
     // Glide 已移除：课表背景图是本 App 私有目录里的本机文件（见 BackgroundStore），
     // 只需要"采样 + EXIF 旋转 + 裁剪 + 圆角 + 缓存"，由 utils/BackgroundImageLoader 承担。
     // 它为此常驻 321 个类（R8 之后仍占保留类的 5.3%）与 BitmapPool/MemoryCache/引擎线程。

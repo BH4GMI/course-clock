@@ -295,7 +295,7 @@ internal object ChoicePopup {
         private fun rowView(): LinearLayoutCompat {
             val outValue = android.util.TypedValue()
             context.theme.resolveAttribute(
-                    R.attr.selectableItemBackground, outValue, true)
+                    androidx.appcompat.R.attr.selectableItemBackground, outValue, true)
             return LinearLayoutCompat(context).apply {
                 orientation = LinearLayoutCompat.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

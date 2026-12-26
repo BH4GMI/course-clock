@@ -23,9 +23,8 @@ interface CourseDao {
     }
 
     @Transaction
-    suspend fun updateSameCourse(courseBaseBean: CourseBaseBean, courseDetailList: List<CourseDetailBean>) {
-        updateCourseBaseBean(courseBaseBean)
-        insertDetailList(courseDetailList)
+    suspend fun updateSameCourse(courseDetailList: List<CourseDetailBean>) {
+        insertAdditionalDetails(courseDetailList)
     }
 
     @Transaction
@@ -73,7 +72,7 @@ interface CourseDao {
     @Query("delete from coursebasebean where id = :id and tableId = :tableId")
     suspend fun deleteCourseBaseBeanOfTable(id: Int, tableId: Int)
 
-    @Query("select * from coursebasebean natural join coursedetailbean where courseName = :name and tableId = :tableId")
+    @Query("select coursebasebean.* from coursebasebean natural join coursedetailbean where courseName = :name and tableId = :tableId")
     suspend fun checkSameNameInTable(name: String, tableId: Int): CourseBaseBean?
 
     @Query("delete from coursedetailbean where id = :id and tableId = :tableId")
@@ -100,17 +99,17 @@ interface CourseDao {
     @Query("select distinct room from coursedetailbean where tableId = :tableId and room is not null order by length(room)")
     suspend fun getExistedRooms(tableId: Int): List<String>
 
-    @Query("SELECT COUNT(*) FROM coursedetailbean WHERE tableId=:tableId AND ((startWeek<=:week AND endWeek>=:week) AND (type=0 OR (:week % 2=0 AND type=2) OR (:week % 2=1 AND type=1)))")
-    fun getShowCourseNumber(tableId: Int, week: Int): LiveData<Int>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBaseList(courseBaseList: List<CourseBaseBean>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     suspend fun insertCourseBase(courseBaseBean: CourseBaseBean)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDetailList(courseDetailList: List<CourseDetailBean>)
+
+    @Insert
+    suspend fun insertAdditionalDetails(details: List<CourseDetailBean>)
 
     @Update
     suspend fun updateCourseBaseBean(course: CourseBaseBean)

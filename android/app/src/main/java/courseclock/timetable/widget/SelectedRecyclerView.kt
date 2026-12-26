@@ -27,6 +27,8 @@ class SelectedRecyclerView(context: Context, attr: AttributeSet?, int: Int) :
         return x / (width / spanCount) + y / (width / spanCount) * spanCount
     }
 
+    override fun performClick(): Boolean = super.performClick()
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.action == MotionEvent.ACTION_DOWN) {
             if (e.x > width || e.x < 0 || e.y > height || e.y < 0) return true
@@ -38,6 +40,7 @@ class SelectedRecyclerView(context: Context, attr: AttributeSet?, int: Int) :
             if (e.x > width || e.x < 0 || e.y > height || e.y < 0) return true
             val pos = calPosition(e.x.toInt(), e.y.toInt())
             positionChangedListener?.changeState(pos, false)
+            if (e.action == MotionEvent.ACTION_UP) performClick()
         }
         return true
     }

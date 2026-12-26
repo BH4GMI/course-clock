@@ -366,21 +366,11 @@ SDK 36.1 才导出 Java 常量 `EXTRA_REQUEST_PROMOTED_ONGOING`，当前 SDK 36 
   [BRVAH](https://github.com/cymchad/baserecyclerviewadapterhelper)、[Toasty](https://github.com/GrenderG/Toasty)。
 - **验证**：逐个升、逐个 `assembleDebug + test`，不一次性全升；每次升级跑一遍导入→提醒→小部件冒烟。
 
-### P1-3 jcenter 退出：处理 NumberPickerView，然后删 jcenter + jetifier
+### P1-3 已移除 JCenter 和 Jetifier
 
-- **证据**：根 `build.gradle` 两处 `jcenter()`（只读归档，随时可能整体关停）；
-  `gradle.properties` 的 `android.enableJetifier=true`（注释已预告"删掉 NumberPickerView 后
-  这一行也应一并删除"）。`cn.carbswang.android:NumberPickerView` 从未迁移到 Maven Central
-  （[Carbs0126/NumberPickerView#74](https://github.com/Carbs0126/NumberPickerView/issues)）。
-- **调研**：可选替代——[ShawnLin013/NumberPicker](https://github.com/shawnlin013/numberpicker)
-  （Maven Central，活跃）；JitPack fork；或 vendor 源码。
-- **建议**：**vendor 源码**（推荐）：该库核心只有 `NumberPickerView` 一个 View + attrs，
-  本仓库已有 vendor splitties 的先例（`app/src/main/java/splitties/`），且使用点极少
-  （自定义时间表编辑页）。vendor 后同批删除：`jcenter()` 两处、`enableJetifier` 一行、
-  proguard 里 support 库的 keep 规则（`-keep class android.support.**` 等——jetifier 删除后
-  这些规则也已无对象）。
-- **验证**：临时清空 gradle 缓存（`--refresh-dependencies`）确认不再解析 jcenter；
-  自定义时间表页手动回归。
+旧 Support 库由 Toasty 1.4.2 引入。升级至 1.5.2 后，Release 运行时依赖树中已无
+`com.android.support` 依赖。保留原有 NumberPickerView 滚轮，阿里云 Maven 镜像提供的
+1.2.0 AAR 与本机原始缓存的 SHA-256 一致。后续可评估对该镜像的依赖。
 
 ### P1-4 `abiFilters` 三套 ABI 是无意义的包体放大
 
@@ -525,7 +515,7 @@ SDK 36.1 才导出 Java 常量 `EXTRA_REQUEST_PROMOTED_ONGOING`，当前 SDK 36 
 | --- | --- | --- | --- |
 | ① 零行为变更清理 | P0-1 流关闭、P0-2/3 吞错、P0-7 死代码、P1-4 abiFilters | 极低 | `test` + 冒烟 |
 | ② 依赖小步升级 | gson/biweekly/Toasty/junit/BRVAH-stable、appcompat→1.7.1、material→1.12 | 低（UI 回归） | `test` + 手动走查主要页面 |
-| ③ 构建现代化 | P1-1 kapt→KSP + 删 Glide compiler；P1-3 vendor NumberPickerView、删 jcenter/jetifier | 中（构建系统） | clean 构建 + 全量测试 + 导入冒烟 |
+| ③ 构建现代化 | P1-1 kapt→KSP + 删 Glide compiler；P1-3 已移除 JCenter 和 Jetifier | 中（构建系统） | clean 构建 + 全量测试 + 导入冒烟 |
 | ④ 修复行为缺陷 | P0-4 calAfterTime、P0-5 PendingIntent flags、P0-6 日志策略、P0-9 ICS 测试 | 中（有行为变化） | 针对性单测 + 真机 |
 | ⑤ 平台路线 | P2-1 targetSdk 分级升级、P2-2 网络收紧、P2-3/4 | 高（需真机整夜 Doze 实测） | 完整提醒链路实测 |
 | ⑥ 结构优化 | P3-1 双源对账、P3-2 解析收敛、P3-4 lint 基线 | 低 | 全量测试 |

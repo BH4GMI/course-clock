@@ -1,5 +1,6 @@
 package courseclock.timetable
 
+import courseclock.timetable.utils.ReminderTime
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -68,15 +69,15 @@ class OngoingNotificationTest {
 
     private val clock = SimpleDateFormat("HH:mm", Locale.US)
 
-    /** 断言与播种共用的时刻：取真实时间在 8~22 点内的值，否则用当天 12:00，
+    /** 断言与播种共用的时刻：取真实时间在 9~22 点内的值，否则用当天 12:00，
      *  保证 6:00 展示门槛与提前 119 分钟的课前场景都不随时段漂移。 */
-    private val anchor: Long = CourseReminderScheduler.run {
+    private val anchor: Long = ReminderTime.run {
         val real = System.currentTimeMillis()
         val hour = java.util.Calendar.getInstance().run {
             timeInMillis = real
             get(java.util.Calendar.HOUR_OF_DAY)
         }
-        if (hour in 8..22) real else nextTriggerMillisAt(startOfDayMillis(real), 12)
+        if (hour in 9..22) real else nextTriggerMillisAt(startOfDayMillis(real), 12)
     }
 
     private fun minuteOffset(from: Long, minutes: Int): String =

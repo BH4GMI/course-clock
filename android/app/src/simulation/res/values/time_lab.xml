@@ -1,0 +1,5 @@
+<resources>
+    <string name="day_start">00:00</string>
+    <string name="day_end">23:59</string>
+    <string name="play_speed">%1$s · %2$s 倍速</string>
+</resources>

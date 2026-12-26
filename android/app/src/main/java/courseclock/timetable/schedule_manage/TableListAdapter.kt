@@ -29,8 +29,8 @@ class TableListAdapter(layoutResId: Int, data: MutableList<TableSelectBean>,
         val isCurrent = item.type == 1
 
         val palette = context.resources.getIntArray(R.array.customizedColors)
-        val accentColor = context.styledColor(R.attr.colorPrimary)
-        val onAccentColor = context.styledColor(R.attr.colorOnPrimary)
+        val accentColor = context.styledColor(androidx.appcompat.R.attr.colorPrimary)
+        val onAccentColor = context.styledColor(com.google.android.material.R.attr.colorOnPrimary)
         val paletteColor = palette[Math.floorMod(helper.layoutPosition, palette.size)]
         // 20% 透明度打底（设计稿 fill-opacity .2）：底色淡、字用同色实色，比白字对比度稳。
         val avatarColor = if (isCurrent) accentColor
@@ -41,7 +41,7 @@ class TableListAdapter(layoutResId: Int, data: MutableList<TableSelectBean>,
         val charText = helper.getView<AppCompatTextView>(R.id.tv_avatar_char)
         val weekText = helper.getView<AppCompatTextView>(R.id.tv_avatar_week)
         charText.text = name.firstOrNull()?.toString() ?: "表"
-        weekText.text = "1-${item.maxWeek} 周"
+        weekText.text = weekText.context.getString(courseclock.timetable.R.string.schedule_week_range, item.maxWeek)
         val charColor = if (isCurrent) onAccentColor else paletteColor
         charText.setTextColor(charColor)
         weekText.setTextColor(charColor)

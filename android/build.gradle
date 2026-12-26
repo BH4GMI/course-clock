@@ -6,14 +6,11 @@ buildscript {
     repositories {
         google()
         mavenCentral()
-        maven { url 'https://maven.aliyun.com/nexus/content/groups/public/' }
-        maven { url 'https://jitpack.io/' }
-        // jcenter 已停服（只读归档），仅为 jcenter 独有库保留：
-        // cn.carbswang.android:NumberPickerView / com.bigkoo:quicksidebar / com.timehop.stickyheadersrecyclerview
-        jcenter()
+        maven { url = 'https://maven.aliyun.com/nexus/content/groups/public/' }
+        maven { url = 'https://jitpack.io/' }
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.7.3'
+        classpath 'com.android.tools.build:gradle:8.13.2'
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
         classpath "androidx.navigation:navigation-safe-args-gradle-plugin:$nav_version"
         // NOTE: Do not place your application dependencies here; they belong
@@ -25,10 +22,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven { url 'https://maven.aliyun.com/nexus/content/groups/public/' }
-        maven { url "https://jitpack.io" }
-        // 同上：jcenter 独有库仍从这里解析
-        jcenter()
+        maven { url = 'https://maven.aliyun.com/nexus/content/groups/public/' }
+        maven { url = "https://jitpack.io" }
     }
 }
 

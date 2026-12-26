@@ -35,7 +35,7 @@ abstract class BaseBlurTitleActivity : BaseActivity() {
 
     private fun createView(): View {
         val outValue = TypedValue()
-        theme.resolveAttribute(R.attr.selectableItemBackgroundBorderless, outValue, true)
+        theme.resolveAttribute(androidx.appcompat.R.attr.selectableItemBackgroundBorderless, outValue, true)
 
         llContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -51,7 +51,7 @@ abstract class BaseBlurTitleActivity : BaseActivity() {
         }
 
         return ConstraintLayout(this).apply {
-            setBackgroundColor(styledColor(R.attr.colorSurface))
+            setBackgroundColor(styledColor(com.google.android.material.R.attr.colorSurface))
             addView(ScrollView(context).apply {
                 overScrollMode = View.OVER_SCROLL_NEVER
                 isVerticalScrollBarEnabled = false
@@ -68,12 +68,12 @@ abstract class BaseBlurTitleActivity : BaseActivity() {
             addView(LinearLayout(context).apply {
                 id = R.id.anko_layout
                 setPadding(0, getStatusBarHeight(), 0, 0)
-                setBackgroundColor(styledColor(R.attr.colorSurface))
+                setBackgroundColor(styledColor(com.google.android.material.R.attr.colorSurface))
                 addView(ImageButton(context).apply {
                     setImageResource(R.drawable.ic_back)
                     setBackgroundResource(outValue.resourceId)
                     setPadding(dip(8))
-                    setColorFilter(styledColor(R.attr.colorOnBackground))
+                    setColorFilter(styledColor(com.google.android.material.R.attr.colorOnBackground))
                     setOnClickListener {
                         // 与 [BaseTitleActivity] 同一个口径：左上角返回要有触感回执。
                         courseclock.timetable.utils.Haptics.tap(this)

@@ -50,7 +50,7 @@
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:lineSpacingExtra="8dp"
-                android:text="网络连接错误\n请检查网络以及网址\n部分学校教务需要通过内网访问"
+                android:text="@string/label_fragment_web_view_login_28"
                 android:textSize="12sp" />
         </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -109,7 +109,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:text="自动脚本正在导入课表"
+                android:text="@string/label_fragment_web_view_login_29"
                 android:textColor="#FFFFFF"
                 android:textSize="15sp" />
 
@@ -118,7 +118,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
-                android:text="停止自动脚本" />
+                android:text="@string/label_fragment_web_view_login_30" />
 
         </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -144,7 +144,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:checked="true"
-            android:text="电脑模式" />
+            android:text="@string/label_fragment_web_view_login_31" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chip_zoom"
@@ -152,7 +152,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:text="文字缩放 100%" />
+            android:text="@string/label_fragment_web_view_login_32" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 

@@ -29,7 +29,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /** 三种形态、中间尺寸与稀疏数据均走 Android 原生测量/绘制，不用 HTML 冒充产品渲染。 */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29], qualifiers = "zh-rCN-xhdpi")
+// 使用独立 Application，避免后台默认作息初始化和测试夹具并发插入。
+@Config(sdk = [29], application = android.app.Application::class, qualifiers = "zh-rCN-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DayWidgetSparseLayoutTest {
     private val context: Context = ApplicationProvider.getApplicationContext()

@@ -127,35 +127,88 @@ class CourseTimes(all: List<TimeDetailBean>, val defaultGroup: String = DEFAULT_
      */
     fun blockBox(startNode: Int, step: Int, timeGroup: String, itemHeight: Int, gap: Int): BlockBox {
         val lastNode = startNode + step - 1
+        val pitch = itemHeight + gap
+        val naturalTop = (startNode - 1) * pitch + gap
+        val naturalBottom = (lastNode - 1) * pitch + gap + itemHeight
+        val naturalHeight = naturalBottom - naturalTop
         val firstRow = defaultTimeForNode(startNode)
         val lastRow = defaultTimeForNode(lastNode)
         val start = at(startNode, timeGroup)
         val end = at(lastNode, timeGroup)
         if (firstRow == null || lastRow == null || start == null || end == null) {
-            return naturalBox(startNode, step, itemHeight, gap)
+            return BlockBox(naturalTop, naturalHeight)
         }
-        val startFraction = fractionOf(start.startTime, firstRow) ?: return naturalBox(startNode, step, itemHeight, gap)
-        val endFraction = fractionOf(end.endTime, lastRow) ?: return naturalBox(startNode, step, itemHeight, gap)
+        if (start.startTime == firstRow.startTime && end.endTime == lastRow.endTime) {
+            return BlockBox(naturalTop, naturalHeight)
+        }
+        val startFraction = fractionOf(start.startTime, firstRow) ?: return BlockBox(naturalTop, naturalHeight)
+        val endFraction = fractionOf(end.endTime, lastRow) ?: return BlockBox(naturalTop, naturalHeight)
 
-        // 放大的是**相对格子的偏离量**，不是格内比例本身：
-        // 默认分组的课，上边比例是 0、下边比例是 1，放大后偏离仍是 0 与 (1−1)×K = 0，
-        // 所以默认课表一个像素都不动 —— 与系数取多少无关。直接乘比例的话，默认分组的下边
-        // 会被推到下一行去（1×2 = 2 行），那是错的。
-        val pitch = itemHeight + gap
-        val top = (startNode - 1) * pitch + gap +
-                Math.round(startFraction * OFFSET_EXAGGERATION * itemHeight)
-        val bottom = (lastNode - 1) * pitch + gap + itemHeight +
-                Math.round((endFraction - 1f) * OFFSET_EXAGGERATION * itemHeight)
+        // 连堂合并格按其真实跨行总高插值：例如默认轴 B 的第 3~4 节共用 09:55~11:15（80 分钟、占 2 行），
+        // 晚 20 分钟的 C 方案 3~4 节（10:15~11:35）应下移 20/80 × 两行高 ≈ 0.5 行，而非只乘单行高（0.25 行）。
+        val (lo1, hi1) = mergedNodeSpan(startNode, firstRow)
+        val cell1Top = (lo1 - 1) * pitch + gap
+        val cell1Height = (hi1 - lo1 + 1) * itemHeight + (hi1 - lo1) * gap
+        var yStart = if (start.startTime == firstRow.startTime) {
+            naturalTop
+        } else {
+            cell1Top + Math.round(startFraction * OFFSET_EXAGGERATION * cell1Height)
+        }
 
-        // **块高永远不小于它占的节次高度**：一门「第 4~5 节」的课必须看起来是两行。
-        //
-        // 这条下限不是凑数，是几何上必须选的边。A 楼第 4~5 节真实只有 80 分钟（10:40~12:00），
-        // 而默认分组第 4、5 行标的合起来是 125 分钟（09:55~11:15 与 11:20~12:00）——
-        // 严格按时间画，块高只有 82px，比它占的两行（114px）还矮，看着就像被压扁了：
-        // 再叠上放大系数，上边会被推到第 5 行开头，整块就读成"第 5 节"（真机上就是这么被报上来的）。
-        // 所以时间差异体现在**整块下移**，而不是把块压扁。
-        val naturalHeight = step * itemHeight + (step - 1) * gap
-        return BlockBox(top, (bottom - top).coerceAtLeast(naturalHeight))
+        val (lo2, hi2) = mergedNodeSpan(lastNode, lastRow)
+        val cell2Top = (lo2 - 1) * pitch + gap
+        val cell2Height = (hi2 - lo2 + 1) * itemHeight + (hi2 - lo2) * gap
+        var yEnd = if (end.endTime == lastRow.endTime) {
+            naturalBottom
+        } else {
+            cell2Top + Math.round(endFraction * OFFSET_EXAGGERATION * cell2Height)
+        }
+
+        // 不越入时间上并不重叠的相邻节次（例如第 3 节 09:55 不得越过 09:35 侵入第 1~2 节，
+        // 第 5 节 12:00/12:20 不得侵入下午第 6 节 13:20）。
+        val prevRow = if (startNode > 1) defaultTimeForNode(startNode - 1) else null
+        val prevEndMin = prevRow?.let { minutesOf(it.endTime) }
+        val startMin = minutesOf(start.startTime)
+        val clampedTop = prevEndMin != null && startMin != null && prevEndMin <= startMin
+        if (clampedTop) {
+            yStart = maxOf(yStart, naturalTop)
+        }
+
+        val nextRow = defaultTimeForNode(lastNode + 1)
+        val nextStartMin = nextRow?.let { minutesOf(it.startTime) }
+        val endMin = minutesOf(end.endTime)
+        val clampedBottom = nextStartMin != null && endMin != null && endMin <= nextStartMin
+        if (clampedBottom) {
+            yEnd = minOf(yEnd, naturalBottom)
+        }
+
+        if (yEnd - yStart >= naturalHeight) {
+            return BlockBox(yStart, yEnd - yStart)
+        }
+        // 块高永远不小于它占的节次高度；若底边已对齐到不与下一节冲突的边界（如 A 楼 4~5 节在 12:00 结束），
+        // 向上补足两行高，避免底边越过 12:00 侵入第 6 节。
+        if (clampedBottom && yEnd <= naturalBottom) {
+            val minTop = if (clampedTop) naturalTop else cell1Top
+            return BlockBox(maxOf(minTop, yEnd - naturalHeight), naturalHeight)
+        }
+        return BlockBox(yStart, naturalHeight)
+    }
+
+    /** 默认轴上与 [row] 共用同一段连堂起止时间的连续节次范围 `[lo, hi]`。 */
+    private fun mergedNodeSpan(node: Int, row: TimeDetailBean): Pair<Int, Int> {
+        var lo = node
+        while (lo > 1) {
+            val prev = defaultTimeForNode(lo - 1) ?: break
+            if (prev.startTime != row.startTime || prev.endTime != row.endTime) break
+            lo--
+        }
+        var hi = node
+        while (true) {
+            val next = defaultTimeForNode(hi + 1) ?: break
+            if (next.startTime != row.startTime || next.endTime != row.endTime) break
+            hi++
+        }
+        return lo to hi
     }
 
     /** 旧的按节次摆放。默认分组、以及任何查不到作息的情况都落在这里。 */
@@ -240,9 +293,25 @@ class CourseTimes(all: List<TimeDetailBean>, val defaultGroup: String = DEFAULT_
         fun autoAxisGroup(candidates: List<String>,
                           rowOf: (group: String, node: Int) -> Pair<String, String>?,
                           placements: List<CourseDetailBean>): String {
-            val ordered = candidates.distinct()
+            val distinct = candidates.filter { it.isNotEmpty() }.distinct()
                     .sortedWith(compareBy({ if (it == AUTO_AXIS_FALLBACK) 0 else 1 }, { it }))
-            if (ordered.isEmpty()) return AUTO_AXIS_FALLBACK
+            if (distinct.isEmpty()) return AUTO_AXIS_FALLBACK
+
+            // 上午第 3 节坐标统一锚定最早开课时刻（09:55，即 A/B 方案），不选晚开的 C 方案（10:15）：
+            // 若以 10:15 为第 3 节起点，所有 09:55 开课的 3~4 节课程都会产生负向偏移、向上侵入第 1~2 节；
+            // 统一以 09:55 为基准后，09:55 的课对齐格线、10:15 的课向下偏移半行，既清晰又不与第 1~2 节冲突。
+            val anchorNode = AXIS_NODES.first
+            val earliestMorningStart = distinct.mapNotNull { g ->
+                rowOf(g, anchorNode)?.first?.let { minutesOf(it) }
+            }.minOrNull()
+            val ordered = if (earliestMorningStart == null) {
+                distinct
+            } else {
+                distinct.filter { g ->
+                    val startMin = rowOf(g, anchorNode)?.first?.let { minutesOf(it) }
+                    startMin != null && startMin == earliestMorningStart
+                }.ifEmpty { distinct }
+            }
 
             fun misalignment(scheme: String): Double {
                 var sum = 0.0
@@ -266,7 +335,7 @@ class CourseTimes(all: List<TimeDetailBean>, val defaultGroup: String = DEFAULT_
         /**
          * [time] 在 [from]~[to] 区间里的位置比例（0 = 区间起点、1 = 终点）；读不出时刻返回 null。
          *
-         * 时刻解析委托给 [CourseReminderScheduler.minutesOfDay]：全工程的时刻解析收敛为一处，
+         * 时刻解析委托给 [ReminderTime.minutesOfDay]：全工程的时刻解析收敛为一处，
          * 校验规则（范围、补零容忍）不会在多处各写一份后慢慢分叉。
          */
         private fun fractionIn(time: String, from: String, to: String): Float? {
@@ -279,7 +348,7 @@ class CourseTimes(all: List<TimeDetailBean>, val defaultGroup: String = DEFAULT_
         }
 
         /** 「HH:mm」-> 当天第几分钟；格式不对返回 null（不猜）。 */
-        private fun minutesOf(time: String): Int? = CourseReminderScheduler.minutesOfDay(time)
+        private fun minutesOf(time: String): Int? = ReminderTime.minutesOfDay(time)
 
         /**
          * 按设置页「时间栏作息方案」构造。
@@ -292,8 +361,10 @@ class CourseTimes(all: List<TimeDetailBean>, val defaultGroup: String = DEFAULT_
          */
         fun ofPreferred(context: android.content.Context, all: List<TimeDetailBean>,
                         details: List<CourseDetailBean>): CourseTimes {
-            val selected = context.getPrefer()
+            val rawSelected = context.getPrefer()
                     .getString(Const.KEY_TIME_AXIS_SCHEME, "").orEmpty()
+            // 统一以 09:55 作为第 3 节坐标起点（仅允许自动 / A / B）；历史保存过 "C" 时回退到自动。
+            val selected = if (rawSelected == "A" || rawSelected == "B") rawSelected else ""
             val group = if (selected.isNotEmpty()) selected else {
                 // 候选 = 这张时间表里带分组的那几套作息；行按 (分组, 节次) 索引，查一次建一次
                 val rows = all.associateBy({ it.timeGroup to it.node }, { it.startTime to it.endTime })

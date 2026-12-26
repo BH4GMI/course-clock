@@ -13,7 +13,7 @@ import biweekly.ICalVersion
 import biweekly.ICalendar
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import courseclock.timetable.App
+import androidx.room.withTransaction
 import courseclock.timetable.AppDatabase
 import courseclock.timetable.R
 import courseclock.timetable.bean.*
@@ -25,7 +25,7 @@ import courseclock.timetable.utils.UpdateUtils
 import courseclock.timetable.utils.getPrefer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.ParseException
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -138,19 +138,61 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
      * 优先按各自作息分组的实际起止时间判断；首尾相接不算重叠。
      * 未设置时间时才回退到节次区间。
      */
-    fun coursesOverlap(a: CourseBean, b: CourseBean): Boolean {
-        if (a.day != b.day) return false
-        val aStart = courseclock.timetable.utils.CourseReminderScheduler.minutesOfDay(courseTimes.startOf(a))
-        val aFinish = courseclock.timetable.utils.CourseReminderScheduler.minutesOfDay(courseTimes.endOf(a))
-        val bStart = courseclock.timetable.utils.CourseReminderScheduler.minutesOfDay(courseTimes.startOf(b))
-        val bFinish = courseclock.timetable.utils.CourseReminderScheduler.minutesOfDay(courseTimes.endOf(b))
-        if (aStart != null && aFinish != null && bStart != null && bFinish != null &&
-                aFinish > aStart && bFinish > bStart) {
-            return aStart < bFinish && bStart < aFinish
+    private data class Interval(val course: CourseBean, val start: Int, val end: Int) {
+        fun intersects(other: Interval): Boolean {
+            if (start < end && other.start < other.end) return start < other.end && other.start < end
+            return course.startNode < other.course.startNode + other.course.step &&
+                    other.course.startNode < course.startNode + course.step
         }
-        val aEnd = a.startNode + a.step - 1
-        val bEnd = b.startNode + b.step - 1
-        return a.startNode <= bEnd && b.startNode <= aEnd
+    }
+
+    private fun interval(c: CourseBean): Interval {
+        val start = courseclock.timetable.utils.ReminderTime.minutesOfDay(courseTimes.startOf(c))
+        val end = courseclock.timetable.utils.ReminderTime.minutesOfDay(courseTimes.endOf(c))
+        return if (start == null || end == null) Interval(c, 0, 0) else Interval(c, start, end)
+    }
+
+    fun coursesOverlap(a: CourseBean, b: CourseBean): Boolean =
+            a.day == b.day && interval(a).intersects(interval(b))
+
+    /** 输入为同一天的课程。每门课只解析一次作息，扫描时只需保留结束最晚的区间。 */
+    internal fun conflictsForDay(day: List<CourseBean>, week: Int): Set<CourseBean> {
+        val slots = day.filter { it.inWeek(week) }.map { interval(it) }
+        val result = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CourseBean, Boolean>())
+        if (slots.size < 2) return result
+        val timed = slots.filter { it.start < it.end }.sortedBy { it.start }
+        var latest = timed.firstOrNull()
+        for (next in timed) {
+            val previous = latest ?: break
+            if (next !== previous && next.start < previous.end) {
+                result.add(previous.course)
+                result.add(next.course)
+            }
+            if (next.end > previous.end) latest = next
+        }
+        if (timed.size < slots.size) {
+            // 至少一侧缺作息才按节次判断。每个区间向左右各查一次，避免成对枚举。
+            val byNode = slots.sortedBy { it.course.startNode }
+            var allEnd = 0
+            var missingEnd = 0
+            for (slot in byNode) {
+                val c = slot.course
+                val missing = slot.start >= slot.end
+                if (c.startNode < (if (missing) allEnd else missingEnd)) result.add(c)
+                allEnd = maxOf(allEnd, c.startNode + c.step)
+                if (missing) missingEnd = maxOf(missingEnd, c.startNode + c.step)
+            }
+            var allStart = Int.MAX_VALUE
+            var missingStart = Int.MAX_VALUE
+            for (slot in byNode.asReversed()) {
+                val c = slot.course
+                val missing = slot.start >= slot.end
+                if (c.startNode + c.step > (if (missing) allStart else missingStart)) result.add(c)
+                allStart = c.startNode
+                if (missing) missingStart = c.startNode
+            }
+        }
+        return result
     }
 
     /**
@@ -190,23 +232,23 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     suspend fun exportData(uri: Uri?) {
         if (uri == null) throw Exception("无法获取文件")
-        val gson = Gson()
-        // 时间表行已不在（外键异常路径、手改过的库）时 gson.toJson(null) 会把字面 "null"
-        // 写成第 0 行——导出看起来成功，导入那头才炸成"时间表无法解析"。这里当场报错，
-        // 让用户知道这份备份不完整，而不是事后才发现。
-        val timeTable = timeTableDao.getTimeTable(table.timeTable)
-                ?: throw Exception("这张课表引用的时间表已不存在，无法导出，请重新导入或重建课表")
-        val strBuilder = StringBuilder()
-        strBuilder.append(gson.toJson(timeTable))
-        strBuilder.append("\n${gson.toJson(timeList)}")
-        strBuilder.append("\n${gson.toJson(table)}")
-        strBuilder.append("\n${gson.toJson(courseDao.getCourseBaseBeanOfTable(table.id))}")
-        strBuilder.append("\n${gson.toJson(courseDao.getDetailOfTable(table.id))}")
+        val id = tableOrNull()?.id ?: error("课表尚未加载，请稍后重试")
+        // 同一事务内取出五行所需的数据，避免切换课表或并发编辑导致备份不一致。
+        val rows = dataBase.withTransaction {
+            val current = tableDao.getTableById(id) ?: error("该课表已被删除")
+            val times = timeTableDao.getTimeTable(current.timeTable) ?: error("该课表的时间表已不存在")
+            listOf(times, timeDao.getTimeList(current.timeTable), current,
+                    courseDao.getCourseBaseBeanOfTable(id), courseDao.getDetailOfTable(id))
+        }
+        val bytes = withContext(Dispatchers.Default) {
+            val gson = Gson()
+            rows.joinToString("\n") { gson.toJson(it) }.toByteArray()
+        }
         withContext(Dispatchers.IO) {
             // 流必须关闭：write 对本地文件"碰巧"生效，但云同步类 DocumentsProvider 要到 close
             // 才提交内容；不 close 还会泄漏文件描述符。目标打不开时报错，而不是静默写出空文件。
-            getApplication<App>().contentResolver.openOutputStream(uri)?.use { output ->
-                output.write(strBuilder.toString().toByteArray())
+            getApplication<Application>().contentResolver.openOutputStream(uri)?.use { output ->
+                output.write(bytes)
             } ?: throw Exception("无法打开导出目标")
         }
     }
@@ -217,41 +259,43 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
      */
     suspend fun exportICS(uri: Uri?): List<String> {
         if (uri == null) throw Exception("无法获取文件")
+        val id = tableOrNull()?.id ?: error("课表尚未加载，请稍后重试")
+        val (current, times, courses) = dataBase.withTransaction {
+            val selected = tableDao.getTableById(id) ?: error("该课表已被删除")
+            val rows = timeDao.getTimeList(selected.timeTable)
+            val details = courseDao.getDetailOfTable(id)
+            Triple(selected, CourseTimes.ofPreferred(getApplication(), rows, details),
+                    courseDao.getCourseOfTable(id))
+        }
         val ical = ICalendar()
         val skipped = mutableListOf<String>()
         withContext(Dispatchers.Default) {
             ical.setProductId("-//YZune//WakeUpSchedule//EN")
-            // 开学日期未设置时，任何一门课都算不出日期；给出可读原因，不要让 ParseException 漏给用户
-            if (table.startDate.isBlank()) throw Exception("还没有设置开学日期，无法导出日历")
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
-            // parse 有两种失败方式，两条都得接住：格式不对抛 ParseException（会把英文栈信息
-            // 冒到界面），空值返回 null（以前被直接当 Date 传下去，在 ICalUtils 里炸成
-            // NullPointerException，用户只看到"导出失败>_<null"）。开学日期是人手输的，
-            // 必须说清是哪个值读不出来 —— 调用方会把 message 原样显示出来。
-            val date = try {
-                sdf.parse(table.startDate)
-            } catch (e: ParseException) {
-                null
-            } ?: throw Exception("开学日期「${table.startDate}」无法识别，无法导出日历")
-            // 课程从**数据库**直读，不读 allCourseList：那是给界面用的 LiveData 缓存，
-            // 只在观察者跑过之后才有值——进程刚起、Activity 重建时没发过射的天数是空，
-            // 走它导出会**静默少一整天的课**，而 skipped 机制对"根本没遍历到的课"一无所知。
-            val courses = courseDao.getCourseOfTable(table.id)
+            val start = current.startDate.trim()
+            if (start.isEmpty()) error("还没有设置开学日期，无法导出日历")
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).apply { isLenient = false }
+            val position = ParsePosition(0)
+            val date = sdf.parse(start, position)
+            if (date == null || position.index != start.length) {
+                error("开学日期「$start」无法识别，无法导出日历")
+            }
             courses.forEach { course ->
                 val added = try {
-                    ICalUtils.getClassEvents(ical, courseTimes, table.maxWeek, course, date, table.sundayFirst)
+                    ICalUtils.getClassEvents(ical, times, current.maxWeek, course, date, current.sundayFirst)
                 } catch (e: Exception) {
                     Log.w("日历", "课程「${course.courseName}」写入日历失败", e)
                     0
                 }
                 if (added == 0) skipped.add(course.courseName)
             }
+            if (courses.isNotEmpty() && skipped.size == courses.size) {
+                error("没有可写入日历的课程，请检查课程时间和周次")
+            }
+            Log.d("日历", ical.validate(ICalVersion.V2_0).toString())
         }
-        val warnings = ical.validate(ICalVersion.V2_0)
-        Log.d("日历", warnings.toString())
         withContext(Dispatchers.IO) {
             // 同 exportData：写完必须 close，云同步提供端在 close 时才提交。
-            getApplication<App>().contentResolver.openOutputStream(uri)?.use { output ->
+            getApplication<Application>().contentResolver.openOutputStream(uri)?.use { output ->
                 Biweekly.write(ical).go(output)
             } ?: throw Exception("无法打开导出目标")
         }

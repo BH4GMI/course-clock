@@ -73,6 +73,7 @@ class ScheduleSettingsActivity : BaseListActivity(), ColorPickerFragment.ColorPi
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
 
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val previousSize = showItems.size
                 showItems.clear()
                 if (s.isNullOrBlank() || s.isEmpty()) {
                     showItems.addAll(allItems)
@@ -83,7 +84,10 @@ class ScheduleSettingsActivity : BaseListActivity(), ColorPickerFragment.ColorPi
                         k?.contains(s.toString()) ?: false
                     })
                 }
-                mRecyclerView.adapter?.notifyDataSetChanged()
+                mRecyclerView.adapter?.let { target ->
+                    target.notifyItemRangeRemoved(0, previousSize)
+                    target.notifyItemRangeInserted(0, showItems.size)
+                }
                 if (showItems.size == 1) {
                     mRecyclerView.longSnack("未找到相关设置，请更换关键词")
                 }

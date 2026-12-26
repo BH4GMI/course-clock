@@ -40,9 +40,9 @@ fun isNightMode(context: Context): Boolean =
  * 自定义背景图的配色只在**浅色模式**下参与取色。
  */
 fun scheduleTextColor(context: Context, table: TableBean, forWidget: Boolean = false): Int = when {
-    !forWidget && isNightMode(context) -> context.styledColor(R.attr.colorOnBackground)
+    !forWidget && isNightMode(context) -> context.styledColor(com.google.android.material.R.attr.colorOnBackground)
     !forWidget && table.background.isNotEmpty() -> table.textColor
-    else -> context.styledColor(R.attr.colorOnBackground)
+    else -> context.styledColor(com.google.android.material.R.attr.colorOnBackground)
 }
 
 object ViewUtils {
@@ -72,17 +72,15 @@ object ViewUtils {
     }
 
     fun getStatusBarHeight(context: Context): Int {
-        var result = 0
-        val resourceId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-        if (resourceId > 0) {
-            result = context.resources.getDimensionPixelSize(resourceId)
-        }
-        return result
+        val decor = (context as? android.app.Activity)?.window?.decorView
+        val insets = decor?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
+        return insets?.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.statusBars())?.top
+                ?: (24 * context.resources.displayMetrics.density + 0.5f).toInt()
     }
 
     fun resizeStatusBar(context: Context, view: View) {
         val layoutParams = view.layoutParams
-        layoutParams.height = getStatusBarHeight(context.applicationContext)
+        layoutParams.height = getStatusBarHeight(context)
         view.layoutParams = layoutParams
     }
 

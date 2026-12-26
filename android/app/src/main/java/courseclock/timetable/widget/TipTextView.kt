@@ -11,12 +11,13 @@ import android.text.TextUtils
 import android.view.View
 import androidx.core.content.ContextCompat
 import courseclock.timetable.R
+import courseclock.timetable.utils.OverlapLayout
 import splitties.dimensions.dp
 
 @SuppressLint("ViewConstructor")
 class TipTextView(context: Context) : View(context) {
 
-    var tipVisibility = 0
+    var tipVisibility = TIP_INVISIBLE
         set(value) {
             field = value
             invalidate()
@@ -65,6 +66,14 @@ class TipTextView(context: Context) : View(context) {
     private var widgetContent: List<String>? = null
     private var preferredTextSize = 0f
     internal var widgetOverlapCount = 0
+        set(value) {
+            field = value
+            mStaticLayout = null
+            invalidate()
+        }
+
+    /** 被上层课程遮挡的局部纵向区间（相对本 View 顶部）；背景与边框保持完整，仅对文字层裁剪该区间以避免叠字。 */
+    var occludedRanges: List<OverlapLayout.VerticalRange> = emptyList()
         set(value) {
             field = value
             mStaticLayout = null
@@ -155,7 +164,9 @@ class TipTextView(context: Context) : View(context) {
         }
         val full = layoutText(parts.joinToString("\n"), availableWidth)
         val lineHeight = (0 until full.lineCount).maxOf { full.getLineBottom(it) - full.getLineTop(it) }.coerceAtLeast(1)
-        val lines = (height - paddingTop - paddingBottom) / lineHeight
+        val minWidgetHeight = 2 * lineHeight + paddingTop + paddingBottom
+        val visibleSegment = OverlapLayout.firstVisibleSegment(height, occludedRanges, minWidgetHeight)
+        val lines = (visibleSegment.height - paddingTop - paddingBottom) / lineHeight
         if (lines <= 0) return layoutText("", availableWidth)
         val (title, location, time, metadata) = parts
         val titleMinimum = minOf(2, layoutText(title, availableWidth).lineCount)
@@ -204,17 +215,34 @@ class TipTextView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, 4 * dpUnit, 4 * dpUnit, strokePaint)
         canvas.clipRect(rect)
         canvas.save()
-        canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
+        val hasOcclusion = occludedRanges.isNotEmpty()
+        if (hasOcclusion) {
+            for (range in occludedRanges) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    canvas.clipOutRect(0f, range.top.toFloat(), width.toFloat(), range.bottom.toFloat())
+                } else {
+                    @Suppress("DEPRECATION")
+                    canvas.clipRect(0f, range.top.toFloat(), width.toFloat(), range.bottom.toFloat(), Region.Op.DIFFERENCE)
+                }
+            }
+        }
+        val textTop = if (hasOcclusion) {
+            val layout = mStaticLayout!!
+            val lineH = if (layout.lineCount > 0) (layout.height / layout.lineCount).coerceAtLeast(1) else 0
+            val minTextHeight = minOf(layout.height, 3 * lineH) + paddingTop + paddingBottom
+            OverlapLayout.firstVisibleSegment(height, occludedRanges, minTextHeight).top
+        } else 0
+        canvas.translate(paddingLeft.toFloat(), textTop + paddingTop.toFloat())
         mStaticLayout!!.draw(canvas)
         canvas.restore()
-        if (tipVisibility == 1 || showMultiTip) {
+        if (tipVisibility == TIP_VISIBLE || showMultiTip) {
             path.reset()
             path.moveTo(width - 12 * dpUnit, height - 6 * dpUnit) // 此点为多边形的起点
             path.lineTo(width - 6 * dpUnit, height - 6 * dpUnit)
             path.lineTo(width - 6 * dpUnit, height - 12 * dpUnit)
             path.close() // 使这些点构成封闭的多边形
             canvas.drawPath(path, mPaint)
-        } else if (tipVisibility == -1) {
+        } else if (tipVisibility == TIP_ERROR) {
             canvas.drawLine(width - 12 * dpUnit,
                     height - 6 * dpUnit,
                     width - 6 * dpUnit,

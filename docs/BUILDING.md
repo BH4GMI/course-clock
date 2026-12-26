@@ -4,7 +4,7 @@
 
 | 部分 | 要求 |
 | --- | --- |
-| Android 应用 | JDK 21、Android SDK（`compileSdk 36`）。Gradle 由 wrapper 自带（8.13），无需单独安装 |
+| Android 应用 | JDK 21、Android SDK（Platform 36、Build Tools 36.0.0）。Gradle 由 wrapper 自带（8.13），无需单独安装 |
 | 作息换算模块 | JDK 8 或更高。只用到 `javac` / `java` |
 | 教务工具 | Python 3，只用标准库 |
 
@@ -62,10 +62,9 @@ cd android
 
 ### 关于依赖仓库
 
-`android/build.gradle` 里除了 `google()` 与 `mavenCentral()` 还留着 `jcenter()`。jcenter 已
-停服，处于只读归档状态，但少数老库只有它有制品（`cn.carbswang.android:NumberPickerView`
-等）。`android.enableJetifier=true` 同样是为这些 support 库二进制保留的；把
-`NumberPickerView` 换掉之后，这两处可以一并删除。
+项目使用 AGP 8.13.2，已移除 JCenter 和 Jetifier。Toasty 1.5.2 使用 AndroidX。
+课程和作息时间选择器仍使用 `cn.carbswang.android:NumberPickerView:1.2.0`，
+首次构建时需要能访问项目中配置的阿里云 Maven 镜像。
 
 ---
 

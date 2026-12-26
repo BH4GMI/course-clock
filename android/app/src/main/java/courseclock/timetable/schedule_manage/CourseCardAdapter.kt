@@ -57,9 +57,11 @@ class CourseCardAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     var onAddClick: (() -> Unit)? = null
 
     fun submit(list: List<CourseCardItem>) {
+        val oldSize = items.size
         items.clear()
         items.addAll(list)
-        notifyDataSetChanged()
+        notifyItemRangeRemoved(0, oldSize)
+        notifyItemRangeInserted(0, items.size)
     }
 
     override fun getItemCount(): Int = items.size + 1 // 末尾一格固定是「添加课程」

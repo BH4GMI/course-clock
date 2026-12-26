@@ -93,6 +93,10 @@ class ScheduleUI(override val ctx: Context, private val table: TableBean, privat
     var showTimeDetail = true
 
     val dayMap = IntArray(8)
+    private val sourceTimes = times
+    internal fun matches(current: TableBean, currentTimes: CourseTimes): Boolean =
+            day == -1 && table === current && sourceTimes === currentTimes
+
     val itemHeight = ctx.dip(if (forWidget) table.widgetItemHeight else table.itemHeight)
 
     /**
@@ -118,7 +122,7 @@ class ScheduleUI(override val ctx: Context, private val table: TableBean, privat
     fun blockBoxOf(times: CourseTimes, startNode: Int, step: Int, timeGroup: String): CourseTimes.BlockBox =
             times.blockBox(startNode, step, timeGroup, itemHeight, rowGap)
     // 小部件文字直接读颜色资源：RemoteViewsService 的 ApplicationContext 没有 Activity 主题，
-    // styledColor(R.attr.colorOnBackground) 会解析错；底板文字色见 widget_panel_text（含 night）。
+    // styledColor(com.google.android.material.R.attr.colorOnBackground) 会解析错；底板文字色见 widget_panel_text（含 night）。
     val textColor = if (forWidget) {
         androidx.core.content.ContextCompat.getColor(ctx, R.color.widget_panel_text)
     } else {
@@ -256,7 +260,7 @@ class ScheduleUI(override val ctx: Context, private val table: TableBean, privat
                 })
                 addView(AppCompatTextView(context).apply {
                     setTextColor(textColor)
-                    text = i.toString()
+                    text = context.getString(courseclock.timetable.R.string.schedule_integer, i)
                     textSize = 12f
                     setSingleLine()
                 }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {

@@ -40,7 +40,7 @@ object SettingRowStyle {
             context.resources.getDimensionPixelSize(R.dimen.page_inset)
 
     /** 行标题色 = 正文字色，跟主题走。 */
-    fun titleColor(context: Context): Int = context.styledColor(R.attr.colorOnBackground)
+    fun titleColor(context: Context): Int = context.styledColor(com.google.android.material.R.attr.colorOnBackground)
 
     /** 解释、当前值、分组标题共用的次文字色。 */
     fun secondaryColor(context: Context): Int =

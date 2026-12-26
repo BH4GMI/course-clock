@@ -150,7 +150,7 @@ class ScheduleActivityUI(override val ctx: Context) : Ui {
         gravity = Gravity.CENTER
         includeFontPadding = false
         typeface = iconFont
-        setTextColor(ctx.styledColor(R.attr.colorOnPrimary))
+        setTextColor(ctx.styledColor(com.google.android.material.R.attr.colorOnPrimary))
         elevation = dp(6)
         background = RippleDrawable(
                 ColorStateList.valueOf(ctx.styledColor(android.R.attr.colorControlHighlight)),
@@ -429,7 +429,7 @@ class ScheduleActivityUI(override val ctx: Context) : Ui {
                     text = label
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                     setTextColor(if (current) ctx.color(R.color.colorPrimary)
-                            else ctx.styledColor(R.attr.colorOnBackground))
+                            else ctx.styledColor(com.google.android.material.R.attr.colorOnBackground))
                     if (current) typeface = Typeface.DEFAULT_BOLD
                     includeFontPadding = false
                     gravity = Gravity.CENTER_VERTICAL
@@ -455,7 +455,7 @@ class ScheduleActivityUI(override val ctx: Context) : Ui {
      * 左右/下内边距仍由 XML 持有，一个值只在一个地方定义。
      */
     private val navHeader: View =
-            LayoutInflater.from(ctx).inflate(R.layout.nav_header, null, false).apply {
+            LayoutInflater.from(ctx).inflate(R.layout.nav_header, android.widget.FrameLayout(ctx), false).apply {
                 findViewById<AppCompatTextView>(R.id.nav_header_subtitle).text = "课程表 · 上课提醒"
                 val titles = findViewById<View>(R.id.nav_header_titles)
                 titles.setPaddingRelative(titles.paddingStart, getStatusBarHeight(ctx) + dip(24),
@@ -744,7 +744,7 @@ class ScheduleActivityUI(override val ctx: Context) : Ui {
 
     val bottomSheet = FrameLayout(ctx).apply {
         addView(MaterialCardView(context).apply {
-            setCardBackgroundColor(styledColor(R.attr.colorSurface))
+            setCardBackgroundColor(styledColor(com.google.android.material.R.attr.colorSurface))
             cardElevation = dp(8)
             addView(cardContent, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dip(320)).apply {
@@ -775,17 +775,17 @@ class ScheduleActivityUI(override val ctx: Context) : Ui {
     }
 
     fun createTextButton() = MaterialButton(ctx).apply {
-        setTextColor(colorSL(R.color.mtrl_text_btn_text_color_selector))
+        setTextColor(colorSL(R.color.colorPrimary))
         val space = dip(8)
         setPadding(space, 0, space, 0)
-        backgroundTintList = colorSL(R.color.mtrl_btn_text_btn_bg_color_selector)
-        rippleColor = colorSL(R.color.mtrl_btn_text_btn_ripple_color)
+        backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+        rippleColor = android.content.res.ColorStateList.valueOf(0x263482FF)
         elevation = 0f
         stateListAnimator = StateListAnimator()
     }
 
     fun createOutlineButton() = createTextButton().apply {
-        strokeColor = colorSL(R.color.mtrl_btn_stroke_color_selector)
+        strokeColor = colorSL(R.color.colorPrimary)
         strokeWidth = dip(1)
     }
 

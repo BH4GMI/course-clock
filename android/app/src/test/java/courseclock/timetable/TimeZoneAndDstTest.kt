@@ -1,5 +1,6 @@
 package courseclock.timetable
 
+import courseclock.timetable.utils.ReminderTime
 import courseclock.timetable.utils.CourseReminderScheduler
 import java.time.Duration
 import java.time.Instant
@@ -53,7 +54,7 @@ class TimeZoneAndDstTest {
         TimeZone.setDefault(TimeZone.getTimeZone(ZONE_NEW_YORK))
         val now = millisAt(ZONE_NEW_YORK, "2025-03-09T01:00")
 
-        val next = CourseReminderScheduler.nextTriggerMillisAt(now)
+        val next = ReminderTime.nextTriggerMillisAt(now)
 
         assertEquals("跨天闹钟必须是当地 00:05；毫秒相加的写法会落到 01:05",
                 LocalTime.of(0, 5), wallClock(next, ZONE_NEW_YORK))
@@ -67,7 +68,7 @@ class TimeZoneAndDstTest {
         TimeZone.setDefault(TimeZone.getTimeZone(ZONE_NEW_YORK))
         val now = millisAt(ZONE_NEW_YORK, "2025-11-02T01:30")
 
-        val next = CourseReminderScheduler.nextTriggerMillisAt(now)
+        val next = ReminderTime.nextTriggerMillisAt(now)
 
         assertEquals("跨天闹钟必须是当地 00:05；毫秒相加的写法会落到 23:05",
                 LocalTime.of(0, 5), wallClock(next, ZONE_NEW_YORK))
@@ -81,10 +82,10 @@ class TimeZoneAndDstTest {
         val now = millisAt(ZONE_SHANGHAI, "2025-09-17T22:00")
 
         TimeZone.setDefault(TimeZone.getTimeZone(ZONE_SHANGHAI))
-        val inShanghai = CourseReminderScheduler.nextTriggerMillisAt(now)
+        val inShanghai = ReminderTime.nextTriggerMillisAt(now)
 
         TimeZone.setDefault(TimeZone.getTimeZone(ZONE_NEW_YORK))
-        val inNewYork = CourseReminderScheduler.nextTriggerMillisAt(now)
+        val inNewYork = ReminderTime.nextTriggerMillisAt(now)
 
         assertEquals(LocalTime.of(0, 5), wallClock(inShanghai, ZONE_SHANGHAI))
         assertEquals(LocalTime.of(0, 5), wallClock(inNewYork, ZONE_NEW_YORK))

@@ -209,7 +209,7 @@ class CourseNotificationPolicyTest {
     }
 
     @Test fun midnightCannotReplayAnAlreadyDismissedEvent() {
-        val midnight = CourseReminderScheduler.startOfDayAfter(now, 1)
+        val midnight = ReminderTime.startOfDayAfter(now, 1)
         val entry = ReminderEntry(ReminderKind.START, midnight - 60_000L,
                 occurrence(start = midnight + 1_200_000L, end = midnight + 4_000_000L))
         CourseReminderNotifier.remind(context, listOf(entry), midnight - 30_000L)
@@ -219,14 +219,14 @@ class CourseNotificationPolicyTest {
     }
 
     @Test fun overnightCourseUsesNextDaysEndForBothStateAndAlarm() {
-        val startOfDay = CourseReminderScheduler.startOfDayMillis(now)
+        val startOfDay = ReminderTime.startOfDayMillis(now)
         val course = courseclock.timetable.bean.CourseBean(id = 1, tableId = 1,
                 courseName = "夜间实验", startNode = 1, step = 1, day = 1, room = "B210",
                 teacher = "测试", startWeek = 1, endWeek = 20, type = 0, color = "#2979ff")
         val times = CourseTimes(listOf(courseclock.timetable.bean.TimeDetailBean(1, "23:50", "00:30", 1)))
         val occurrence = CourseReminderScheduler.occurrenceOf(course, times, startOfDay)!!
         assertEquals(40 * 60_000L, occurrence.endAt - occurrence.startAt)
-        val afterMidnight = CourseReminderScheduler.startOfDayAfter(startOfDay, 1) + 10 * 60_000L
+        val afterMidnight = ReminderTime.startOfDayAfter(startOfDay, 1) + 10 * 60_000L
         assertTrue(CourseReminderScheduler.stateOf(listOf(occurrence), afterMidnight)!!.inClass)
         val alarms = CourseReminderScheduler.alarmsForDay(listOf(course),
                 CourseReminderScheduler.dayOf("2026-01-01", false, startOfDay), times, startOfDay,

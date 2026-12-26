@@ -1,6 +1,6 @@
 package courseclock.timetable
 
-import android.annotation.TargetApi
+import androidx.annotation.RequiresApi
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -100,7 +100,7 @@ class App : Application() {
         }
     }
 
-    @TargetApi(Build.VERSION_CODES.O)
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun createNotificationChannel(context: Context, channelId: String, channelName: String,
                                           importance: Int, showBadge: Boolean) {
         val channel = NotificationChannel(channelId, channelName, importance)

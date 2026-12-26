@@ -11,7 +11,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="24dp"
         android:gravity="center"
-        android:text="请选择周数"
+        android:text="@string/label_fragment_select_week_24"
         android:textStyle="bold" />
 
     <courseclock.timetable.widget.SelectedRecyclerView
@@ -35,7 +35,7 @@
             android:layout_margin="8dp"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="全周" />
+            android:text="@string/label_fragment_select_week_25" />
 
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/tv_type1"
@@ -44,7 +44,7 @@
             android:layout_margin="8dp"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="单周" />
+            android:text="@string/label_fragment_select_week_26" />
 
         <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/tv_type2"
@@ -53,7 +53,7 @@
             android:layout_margin="8dp"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="双周" />
+            android:text="@string/label_fragment_select_week_27" />
     </androidx.appcompat.widget.LinearLayoutCompat>
 
     <androidx.appcompat.widget.LinearLayoutCompat
@@ -65,14 +65,14 @@
             style="@style/DialogButtonStyle"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:text="取消" />
+            android:text="@string/label_fragment_color_picker_6" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_save"
             style="@style/DialogButtonStyle"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:text="保存"
+            android:text="@string/label_fragment_color_picker_7"
             android:textStyle="bold" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

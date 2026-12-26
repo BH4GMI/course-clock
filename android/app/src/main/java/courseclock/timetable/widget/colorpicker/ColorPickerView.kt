@@ -437,6 +437,8 @@ class ColorPickerView @JvmOverloads constructor(context: Context, attrs: Attribu
         return 0xff - x * 0xff / width
     }
 
+    override fun performClick(): Boolean = super.performClick()
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         var update = false
 
@@ -448,6 +450,7 @@ class ColorPickerView @JvmOverloads constructor(context: Context, attrs: Attribu
             }
             MotionEvent.ACTION_MOVE -> update = moveTrackersIfNeeded(event)
             MotionEvent.ACTION_UP -> {
+                performClick()
                 startTouchPoint = null
                 update = moveTrackersIfNeeded(event)
             }

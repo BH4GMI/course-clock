@@ -26,17 +26,17 @@ object ICalUtils {
         val anchor = weekStartOf(termStart, sundayFirst)
         var i = 1
         var added = 0
-        while (i <= maxWeek) {
+        val lastWeek = minOf(maxWeek, CourseUtils.MAX_WEEKS)
+        while (i <= lastWeek) {
             if (course.inWeek(i)) {
                 var j = i
-                while (course.inWeek(++j));
-                j--
+                while (j < lastWeek && course.inWeek(j + 1)) j++
                 val event = getClassEvent(times, course, 1, i, j, anchor, sundayFirst)
                 if (event != null) {
                     ical.addEvent(event)
                     added++
                 }
-                i += j - i
+                i = j
             }
             i++
         }
@@ -137,8 +137,7 @@ object ICalUtils {
      * 刻意**不含课名**：改个名字不该变成两个日程。`tableId` 必须在内 —— 否则两张课表里
      * 同星期同节次的课会算出同一个 UID，导入同一个日历时被日历合并成一条。
      *
-     * 组成串只含数字、连字符和 `.`/`@`，都是 iCalendar 文本里无需转义的字符，
-     * 不会与 biweekly 的转义规则打架。
+     * 教室也是主键的一部分。使用稳定的 UUID 区分多教室安排，避免原始地址影响 UID 格式。
      *
      * 前缀用本应用自己的名字：上游名字（`WakeUpSchedule-`）按 NOTICE 不再沿用。
      */
@@ -147,7 +146,8 @@ object ICalUtils {
                 course.tableId, course.id, course.day, course.startNode,
                 course.step, startWeek, endWeek, course.type
         ).joinToString("-")
-        return "courseclock-$identity@courseclock.timetable"
+        val room = java.util.UUID.nameUUIDFromBytes(course.room.orEmpty().toByteArray())
+        return "courseclock-$identity-$room@courseclock.timetable"
     }
 
     private fun weekDayConvert(i: Int): Int {
@@ -184,8 +184,8 @@ object ICalUtils {
 
     /** 把「HH:mm」转成只带时分秒的 Calendar；空串、格式不对或超出钟表范围时返回 null。 */
     private fun timeToCalendar(text: String): Calendar? {
-        // 解析收敛到 CourseReminderScheduler.minutesOfDay：全工程只有一份时刻校验规则
-        val minutes = CourseReminderScheduler.minutesOfDay(text) ?: return null
+        // 解析收敛到 ReminderTime.minutesOfDay：全工程只有一份时刻校验规则
+        val minutes = ReminderTime.minutesOfDay(text) ?: return null
         val calendar = Calendar.getInstance()
         // 调用方只读这里的 HOUR_OF_DAY / MINUTE，日期部分没有语义（曾写死 YEAR=2016，
         // 看起来像有含义，实际是死赋值，误导读者）。

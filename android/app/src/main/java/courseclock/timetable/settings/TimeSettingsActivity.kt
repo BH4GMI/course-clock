@@ -73,7 +73,7 @@ class TimeSettingsActivity : BaseTitleActivity() {
 //            this.putInt("selectedId", intent.extras!!.getInt("selectedId"))
 //        })
         navHostFragment.navController.graph = navGraph
-        navController = Navigation.findNavController(this, R.id.nav_fragment)
+        navController = (supportFragmentManager.findFragmentById(R.id.nav_fragment) as androidx.navigation.fragment.NavHostFragment).navController
         navController.addOnDestinationChangedListener { _, destination, _ ->
             mainTitle.text = destination.label
         }

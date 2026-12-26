@@ -37,7 +37,7 @@ class ScheduleManageActivity : BaseTitleActivity() {
     }
 
     private fun initView() {
-        navController = Navigation.findNavController(this, R.id.nav_fragment)
+        navController = (supportFragmentManager.findFragmentById(R.id.nav_fragment) as androidx.navigation.fragment.NavHostFragment).navController
         navController.addOnDestinationChangedListener { _, destination, _ ->
             mainTitle.text = destination.label
             if (destination.id == R.id.courseManageFragment) {

@@ -4,17 +4,18 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
+import android.view.ViewTreeObserver
 import androidx.activity.viewModels
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.recyclerview.widget.LinearLayoutManager
-import courseclock.timetable.AppDatabase
 import courseclock.timetable.R
 import courseclock.timetable.base_view.BaseBlurTitleActivity
-import courseclock.timetable.bean.AppWidgetBean
 import courseclock.timetable.bean.TableSelectBean
 import courseclock.timetable.databinding.ActivityWeekScheduleAppWidgetConfigBinding
 import courseclock.timetable.utils.AppWidgetUtils
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
 import splitties.snackbar.longSnack
 
 /**
@@ -22,9 +23,7 @@ import splitties.snackbar.longSnack
  *
  * ## 只在"确实有得选"时才出现
  *
- * 见 [onCreate] 顶部那段**同步**判定：库里只有一张课表（或一张都没有）时直接结束自己，用户看不到
- * 这个页面。宿主（桌面）在放置完成后必然调用它，所以"跳过"必须在它内部完成，而不是靠不声明
- * `android:configure`——不声明就失去了"多课表时让用户挑"的能力。
+ * 异步读取课表列表期间暂缓首帧绘制。只有多张课表时才展示选择页。
  *
  * ## 为什么不处理日视图
  *
@@ -51,36 +50,57 @@ class WeekScheduleAppWidgetConfigActivity : BaseBlurTitleActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityWeekScheduleAppWidgetConfigBinding.bind(llContent.getChildAt(0))
 
-        val extras = intent.extras
-        if (extras != null) {
-            mAppWidgetId = extras.getInt(
-                    AppWidgetManager.EXTRA_APPWIDGET_ID,
-                    AppWidgetManager.INVALID_APPWIDGET_ID)
-        }
-
-        // 只有一张课表（或一张都没有）时不弹这个页面。
-        //
-        // 一张：**库里恰好一行 `type = 1` 是全 App 依赖的不变量**（见 TableDao），所以那一张就是
-        //      默认表；不写登记直接结束，小部件按默认表画，结果与"在这里选中它"完全一致 ——
-        //      AppWidgetUtils.refreshScheduleWidgets 本来就有"没有登记就用默认课表"的回退。
-        // 零张：没有可绑定的课表，与其留一个永远空着的小部件，不如取消这次添加并说明原因
-        //      （不设 RESULT_OK 时宿主会把实例删掉）。
-        //
-        // **必须同步判定**：下面那些 `launch` 最早也要让出一帧，页面就会闪一下 —— 用户看到的
-        // 就是"明明只有一张课表，还是弹了一下"。判定放在 super.onCreate 之后、绑定列表之前，
-        // 且在同一次 onCreate 里 finish，所以页面不会被绘制出来。
-        val tableCount = AppDatabase.getDatabase(applicationContext).tableDao().countTablesSync()
-        if (tableCount <= 1) {
-            if (tableCount == 1) {
-                setResult(Activity.RESULT_OK,
-                        Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId))
-            } else {
-                Toasty.error(applicationContext, "还没有课表，先在课钟里导入或新建一张吧").show()
-            }
+        mAppWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID)
+        if (mAppWidgetId <= AppWidgetManager.INVALID_APPWIDGET_ID) {
             finish()
             return
         }
 
+        // Room 挂起查询不会阻塞主线程。用同一份列表决定是否展示并填充页面。
+        val root = window.decorView
+        val waitForTables = ViewTreeObserver.OnPreDrawListener { false }
+        root.viewTreeObserver.addOnPreDrawListener(waitForTables)
+        launch {
+            val tables = try {
+                loadOrFinish { viewModel.getTableList() } ?: return@launch
+            } finally {
+                if (root.viewTreeObserver.isAlive) {
+                    root.viewTreeObserver.removeOnPreDrawListener(waitForTables)
+                }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            when (tables.size) {
+                0 -> {
+                    Toasty.error(applicationContext, "还没有课表，先在课钟里导入或新建一张吧").show()
+                    finish()
+                }
+                1 -> {
+                    // 唯一课表就是默认表，小组件无需额外绑定。
+                    finishWithWidget()
+                }
+                else -> showTables(tables.toMutableList())
+            }
+        }
+    }
+
+    private suspend fun <T> loadOrFinish(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("WeekWidgetConfig", "无法读取或保存课表配置", e)
+        Toasty.error(applicationContext, "无法读取或保存课表，请稍后重新添加小组件").show()
+        finish()
+        null
+    }
+
+    private fun finishWithWidget() {
+        setResult(Activity.RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId))
+        finish()
+    }
+
+    private fun showTables(list: MutableList<TableSelectBean>) {
         val appWidgetManager = AppWidgetManager.getInstance(applicationContext)
         // 个别启动器在把配置页拉起来的瞬间还没登记实例：getAppWidgetInfo 返回 null，
         // 直接解引用就崩在配置页上，小部件留在「载入出现问题」。此时只能让用户重加一次。
@@ -90,33 +110,26 @@ class WeekScheduleAppWidgetConfigActivity : BaseBlurTitleActivity() {
             return
         }
 
-        val list = ArrayList<TableSelectBean>()
         val adapter = WidgetTableListAdapter(R.layout.item_table_list, list)
+        var saving = false
         adapter.setOnItemClickListener { _, _, position ->
+            val selected = list.getOrNull(position) ?: return@setOnItemClickListener
+            if (saving) return@setOnItemClickListener
+            saving = true
             launch {
-                // 先验课表再写登记：登记写在前面的话，课表读不到（刚被删掉）会把一条
-                // 指向不存在课表的孤儿登记留在库里，而这个实例马上就要被宿主取消了。
-                val table = viewModel.getTableById(list[position].id)
+                val table = loadOrFinish { viewModel.bindTable(mAppWidgetId, selected.id) }
+                if (isFinishing || isDestroyed) return@launch
                 if (table == null) {
-                    Toasty.error(applicationContext, "该课表读取错误>_<").show()
+                    Toasty.error(applicationContext, "所选课表已被删除，请重新添加小组件").show()
                     finish()
                 } else {
-                    viewModel.insertWeekAppWidgetData(AppWidgetBean(mAppWidgetId, 0, 0, "${list[position].id}"))
                     AppWidgetUtils.refreshScheduleWidget(applicationContext, appWidgetManager, mAppWidgetId, table)
-                    val resultValue = Intent()
-                    resultValue.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mAppWidgetId)
-                    setResult(Activity.RESULT_OK, resultValue)
-                    finish()
+                    finishWithWidget()
                 }
             }
         }
         binding.rvList.adapter = adapter
         binding.rvList.layoutManager = LinearLayoutManager(this)
-        launch {
-            list.clear()
-            list.addAll(viewModel.getTableList())
-            adapter.notifyDataSetChanged()
-        }
     }
 
     /**

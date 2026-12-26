@@ -166,7 +166,7 @@ open class CourseDetailFragment : BaseDialogFragment() {
         binding.vColorBar.background.mutate().setTint(ViewUtils.parseCourseColor(course.color,
                 ContextCompat.getColor(requireContext(), R.color.colorPrimary)))
         binding.courseSwitcher.visibility = if (courses.size > 1) View.VISIBLE else View.GONE
-        binding.courseCounter.text = "重叠课程  ${selected + 1} / ${courses.size}"
+        binding.courseCounter.text = getString(courseclock.timetable.R.string.course_overlap_counter, selected + 1, courses.size)
         binding.previousCourse.isEnabled = selected > 0
         binding.nextCourse.isEnabled = selected < courses.lastIndex
         binding.previousCourse.alpha = if (binding.previousCourse.isEnabled) 1f else 0.25f

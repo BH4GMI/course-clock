@@ -45,7 +45,7 @@ class TableManagementActionsTest {
         val controller = Robolectric.buildActivity(ScheduleManageActivity::class.java).setup()
         val activity = controller.get()
         val recycler = activity.findViewById<RecyclerView>(R.id.rv_list)
-        fun awaitUi(condition: () -> Boolean) {
+        suspend fun awaitUi(condition: suspend () -> Boolean) {
             val deadline = System.nanoTime() + 5_000_000_000L
             do {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -76,7 +76,7 @@ class TableManagementActionsTest {
         val reopened = ShadowDialog.getLatestDialog() as AlertDialog
         reopened.listView.performItemClick(null, 2, 0)
         (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-        awaitUi { db.tableDao().countTablesSync() == 0 && recycler.findViewById<View>(R.id.btn_table_actions) == null }
+        awaitUi { db.tableDao().getTableSelectList().isEmpty() && recycler.findViewById<View>(R.id.btn_table_actions) == null }
         assertNull(db.tableDao().getDefaultTable())
         assertTrue(db.courseDao().getCourseOfTable(1).isEmpty())
         assertNotNull("删除课表不删除可共享的作息表", db.timeTableDao().getTimeTable(1))

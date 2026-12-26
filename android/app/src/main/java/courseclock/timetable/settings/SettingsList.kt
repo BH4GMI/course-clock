@@ -228,7 +228,6 @@ class SettingsList(private val context: Context) {
     private fun schemeLabel(value: String): String = when (value) {
         "A" -> "A 方案（A、F 楼）"
         "B" -> "B 方案（B、C 楼及其他）"
-        "C" -> "C 方案（D、E 楼）"
         else -> "自动"
     }
 

@@ -29,7 +29,7 @@ object CourseUtils {
         return CourseDetailBean(
                 id = c.id, room = c.room.orEmpty(), day = c.day, teacher = c.teacher,
                 startNode = c.startNode, step = c.step, startWeek = c.startWeek,
-                endWeek = c.endWeek, tableId = c.tableId, type = c.type
+                endWeek = c.endWeek, tableId = c.tableId, type = c.type, timeGroup = c.timeGroup
         )
     }
 
@@ -41,7 +41,7 @@ object CourseUtils {
                     day = editBean.time.value!!.day, startNode = editBean.time.value!!.startNode,
                     step = editBean.time.value!!.endNode - editBean.time.value!!.startNode + 1,
                     startWeek = it.start, endWeek = it.end, type = it.type,
-                    tableId = editBean.tableId
+                    tableId = editBean.tableId, timeGroup = editBean.timeGroup
             ))
 
         }
@@ -57,39 +57,28 @@ object CourseUtils {
                 room = c.room, teacher = c.teacher,
                 weekList = MutableLiveData<ArrayList<Int>>().apply {
                     this.value = ArrayList<Int>().apply {
-                        when (c.type) {
-                            0 -> {
-                                for (i in c.startWeek..c.endWeek) {
-                                    this.add(i)
-                                }
-                            }
-                            else -> {
-                                for (i in c.startWeek..c.endWeek step 2) {
-                                    this.add(i)
-                                }
-                            }
+                        for (week in maxOf(1, c.startWeek)..minOf(MAX_WEEKS, c.endWeek)) {
+                            if (c.type == 0 || c.type == (if (week % 2 == 0) 2 else 1)) add(week)
                         }
                     }
                 },
-                tableId = c.tableId
+                tableId = c.tableId, timeGroup = c.timeGroup
         )
     }
 
     fun checkSelfUnique(list: List<CourseDetailBean>): Boolean {
-        var flag = true
-        for (i in 0 until list.size - 1) {
-            for (j in i + 1 until list.size) {
-                if (list[i].day == list[j].day
-                        && list[i].startNode == list[j].startNode
-                        && list[i].startWeek == list[j].startWeek
-                        && list[i].type == list[j].type
-                        && list[i].tableId == list[j].tableId) {
-                    flag = false
-                    return flag
-                }
-            }
-        }
-        return flag
+        // 与 CourseDetailBean 的复合主键一致，同课同时段可以有多个教室。
+        return list.distinctBy { it.copy(step = 0, teacher = null, timeGroup = "") }.size == list.size
+    }
+
+    const val MAX_WEEKS = 90
+
+    private val termDatePattern = Regex("[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}")
+    fun validTermDate(date: String): Boolean {
+        if (date.isBlank()) return true
+        if (!termDatePattern.matches(date)) return false
+        return SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).apply { isLenient = false }
+                .parse(date, java.text.ParsePosition(0)) != null
     }
 
     fun getDateBefore(d: Date, day: Int): Date {
@@ -130,7 +119,7 @@ object CourseUtils {
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         val time2 = cal.timeInMillis
-        cal.time = sdf.parse(date)
+        cal.time = sdf.parse(date) ?: throw ParseException(date, 0)
         cal.set(Calendar.HOUR_OF_DAY, 0)
         cal.set(Calendar.MINUTE, 0)
         cal.set(Calendar.SECOND, 0)
@@ -166,7 +155,7 @@ object CourseUtils {
      */
     @Throws(ParseException::class)
     fun countWeek(date: String, sundayFirst: Boolean, basisMillis: Long? = null): Int {
-        if (date.isBlank()) return 0
+        if (date.isBlank() || !validTermDate(date)) return 0
         val during = daysBetween(date, sundayFirst, basisMillis)
         return during / 7 + 1
     }
@@ -211,24 +200,13 @@ object CourseUtils {
      *
      * 旧实现用 `substring(0, 2)/(3, 5)` 取时分：输入没有前导零（"8:00"）就抛
      * NumberFormatException，跨天还会把结果钳成 00:00——两个都是会产出错误上课时间的坑
-     * （`CourseReminderScheduler.minutesOfDay` 的文档里点过名）。现在统一走分钟数算术：
-     * 解析复用 [CourseReminderScheduler.minutesOfDay]，输出复用 [clockOf]，解析不出时
+     * （`ReminderTime.minutesOfDay` 的文档里点过名）。现在统一走分钟数算术：
+     * 解析复用 [ReminderTime.minutesOfDay]，输出复用 [clockOf]，解析不出时
      * 原样返回，绝不抛异常。
      */
     fun calAfterTime(time: String, min: Int): String {
-        val minutes = CourseReminderScheduler.minutesOfDay(time) ?: return time
-        return CourseReminderScheduler.clockOf(Math.floorMod(minutes + min, 24 * 60))
-    }
-
-    /**
-     * 「第 N 周是哪几天」所用的周次基准。
-     *
-     * 开学日期为空（尚未设置）时根本没有学期周可言，此时把本周当作第 1 周，
-     * 周次标题至少是真实的日历周，而不是从某个假想的开学日期推出来的日期。
-     * 设置了开学日期就按真实学期周计算（含开学前 countWeek <= 0 的情形）。
-     */
-    fun weekBaseForDate(startDate: String, sundayFirst: Boolean): Int {
-        return if (startDate.isBlank()) 1 else countWeek(startDate, sundayFirst)
+        val minutes = ReminderTime.minutesOfDay(time) ?: return time
+        return ReminderTime.clockOf(Math.floorMod(minutes + min, 24 * 60))
     }
 
     fun getDateStringFromWeek(curWeek: Int, targetWeek: Int, sundayFirst: Boolean): List<String> {

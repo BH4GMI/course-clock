@@ -1,6 +1,7 @@
 package courseclock.timetable.course_add
 
 import android.app.Application
+import androidx.room.withTransaction
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import courseclock.timetable.AppDatabase
@@ -17,15 +18,9 @@ class AddCourseViewModel(application: Application) : AndroidViewModel(applicatio
         CourseBaseBean(-1, "", "", tableId)
     }
 
-    var teacherList: ArrayList<String>? = null
-    var roomList: ArrayList<String>? = null
-
     private val dataBase = AppDatabase.getDatabase(application)
     private val courseDao = dataBase.courseDao()
-    private val saveList = mutableListOf<CourseDetailBean>()
-
-    var updateFlag = true
-    var newId = -1
+    var saving = false
     var tableId = 0
     var maxWeek = 30
     var nodes = 11
@@ -46,49 +41,39 @@ class AddCourseViewModel(application: Application) : AndroidViewModel(applicatio
         return 0
     }
 
-    suspend fun preSaveData(isSame: Boolean = false) {
-        saveList.clear()
-        if (baseBean.id == -1) {
-            updateFlag = false
-            baseBean.id = newId
-            editList.forEach {
-                it.id = newId
+    suspend fun preSaveData() {
+        // 在主线程获取编辑快照，不在事务线程访问界面状态。
+        val base = baseBean.copy()
+        val rows = editList.flatMap { CourseUtils.editBean2DetailBeanList(it) }
+        require(rows.isNotEmpty()) { "请至少选择一个有效的上课时间段" }
+        val saved = dataBase.withTransaction {
+            val adding = base.id == -1
+            val existing = if (adding) courseDao.checkSameNameInTable(base.courseName, base.tableId)
+                    else courseDao.getCourseByIdOfTable(base.id, base.tableId)
+            if (!adding) checkNotNull(existing) { "这门课已经被删除了" }
+            val id = existing?.id ?: ((courseDao.getLastIdOfTable(base.tableId) ?: -1) + 1)
+            check(id >= 0) { "课程编号已超出范围" }
+            val record = when {
+                existing == null -> base.copy(id = id)
+                adding -> existing
+                else -> existing.copy(courseName = base.courseName, color = base.color)
             }
-        } else {
-            editList.forEach {
-                it.id = baseBean.id
+            if (record.color.isEmpty()) {
+                record.color = "#${Integer.toHexString(ViewUtils.getCustomizedColor(getApplication(), id % 9))}"
             }
+            val details = rows.map { it.copy(id = id, tableId = base.tableId) }
+            require(CourseUtils.checkSelfUnique(details)) { "此处填写的时间有重复，请仔细检查" }
+            when {
+                !adding -> courseDao.updateSingleCourse(record, details)
+                existing != null -> courseDao.updateSameCourse(details)
+                else -> courseDao.insertSingleCourse(record, details)
+            }
+            record
         }
-        if (baseBean.color == "") {
-            baseBean.color = "#${Integer.toHexString(ViewUtils.getCustomizedColor(getApplication(), baseBean.id % 9))}"
-        }
-        for (i in editList.indices) {
-            saveList.addAll(CourseUtils.editBean2DetailBeanList(editList[i]))
-        }
-
-        val selfUnique = CourseUtils.checkSelfUnique(saveList)
-
-        if (selfUnique) {
-            saveData(isSame)
-        } else {
-            throw Exception("此处填写的时间有重复，请仔细检查")
-        }
-    }
-
-    private suspend fun saveData(isSame: Boolean = false) {
-        if (isSame) {
-            courseDao.updateSameCourse(baseBean, saveList)
-            return
-        }
-        if (updateFlag) {
-            courseDao.updateSingleCourse(baseBean, saveList)
-        } else {
-            courseDao.insertSingleCourse(baseBean, saveList)
-        }
-    }
-
-    suspend fun checkSameName(): CourseBaseBean? {
-        return courseDao.checkSameNameInTable(baseBean.courseName, baseBean.tableId)
+        baseBean.id = saved.id
+        baseBean.color = saved.color
+        baseBean.notAttend = saved.notAttend
+        baseBean.retake = saved.retake
     }
 
     fun initData(maxWeek: Int): MutableList<CourseEditBean> {
@@ -106,10 +91,6 @@ class AddCourseViewModel(application: Application) : AndroidViewModel(applicatio
 
     suspend fun initData(id: Int, tableId: Int): List<CourseDetailBean> {
         return courseDao.getDetailByIdOfTable(id, tableId)
-    }
-
-    suspend fun getLastId(): Int? {
-        return courseDao.getLastIdOfTable(tableId)
     }
 
     /** 课程基表行；课程已被并发删掉（课程管理与编辑页之间来回切）时为 null，调用方要接住。 */

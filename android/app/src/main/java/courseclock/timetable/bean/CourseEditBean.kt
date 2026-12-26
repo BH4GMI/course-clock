@@ -11,5 +11,6 @@ data class CourseEditBean(
         var room: String? = "",
         var teacher: String? = "",
         val weekList: MutableLiveData<ArrayList<Int>>,
-        var tableId: Int = 0
+        var tableId: Int = 0,
+        val timeGroup: String = ""
 )

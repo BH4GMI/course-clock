@@ -31,10 +31,6 @@ class ScheduleManageViewModel(application: Application) : AndroidViewModel(appli
         tableDao.changeDefaultTable(oldId, newId)
     }
 
-    suspend fun getCourseBaseBeanListByTable(tableId: Int): MutableList<CourseBaseBean> {
-        return courseDao.getCourseBaseBeanOfTable(tableId).toMutableList()
-    }
-
     /** 课表里全部课程安排（基础信息 + 每个时间段连在一起），课程管理页的两列卡片用。 */
     suspend fun getCourseListOfTable(tableId: Int): MutableList<CourseBean> {
         return courseDao.getCourseOfTable(tableId).toMutableList()

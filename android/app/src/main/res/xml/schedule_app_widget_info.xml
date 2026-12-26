@@ -29,7 +29,5 @@
     android:minResizeHeight="110dp"
     android:previewImage="@drawable/week_widget_preview"
     android:resizeMode="horizontal|vertical"
-    android:targetCellWidth="4"
-    android:targetCellHeight="4"
     android:updatePeriodMillis="43200000"
     android:widgetCategory="home_screen" />

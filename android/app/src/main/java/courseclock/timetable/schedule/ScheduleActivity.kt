@@ -1,24 +1,23 @@
 package courseclock.timetable.schedule
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatImageButton
-import androidx.appcompat.widget.AppCompatTextView
-import androidx.core.app.ShareCompat
 import androidx.core.content.edit
 import androidx.core.view.GravityCompat
 import androidx.core.view.doOnLayout
@@ -46,7 +45,6 @@ import courseclock.timetable.utils.*
 import es.dmoral.toasty.Toasty
 import splitties.activities.start
 import splitties.dimensions.dip
-import splitties.resources.styledDimenPxSize
 import splitties.snackbar.longSnack
 import java.io.IOException
 import kotlinx.coroutines.Job
@@ -94,6 +92,8 @@ class ScheduleActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        restoredWeek = savedInstanceState?.getInt("visible_week") ?: 0
+        restoredTable = savedInstanceState?.getInt("visible_table") ?: -1
         if (getPrefer().getBoolean(Const.KEY_HIDE_NAV_BAR, false)) {
             window.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
         }
@@ -115,17 +115,6 @@ class ScheduleActivity : BaseActivity() {
         // 次点击触发 N 遍、翻页监听器堆叠 N 层。
         initEvent()
         initNavView()
-
-        viewModel.initTableSelectList().observe(this, Observer {
-            if (it == null) return@Observer
-            viewModel.tableSelectList.clear()
-            viewModel.tableSelectList.addAll(it)
-            if (ui.rvTableName.adapter == null) {
-                initTableMenu(viewModel.tableSelectList)
-            } else {
-                ui.rvTableName.adapter?.notifyDataSetChanged()
-            }
-        })
 
         initBottomSheetAction()
 
@@ -557,10 +546,36 @@ class ScheduleActivity : BaseActivity() {
         }
         mAdapter!!.maxWeek = maxWeek
         mAdapter!!.notifyDataSetChanged()
-        if (CourseUtils.countWeek(table.startDate, table.sundayFirst) > 0) {
-            ui.viewPager.currentItem = CourseUtils.countWeek(table.startDate, table.sundayFirst) - 1
-        } else {
-            ui.viewPager.currentItem = 0
+        val restored = restoredWeek.takeIf { restoredTable == table.id && it in 1..maxWeek }
+        restoredWeek = 0
+        val target = restored ?: viewModel.currentWeek.coerceIn(1, maxWeek)
+        ui.viewPager.setCurrentItem(target - 1, false)
+        viewModel.selectedWeek = target
+    }
+
+    // 只保留一个已离屏的普通周骨架。当前周含独立高亮，不能混用。
+    private var spareWeek: ScheduleUI? = null
+
+    internal fun releaseWeek(page: ScheduleUI) {
+        if (!isFinishing && !isDestroyed && page.matches(viewModel.table, viewModel.courseTimes)) {
+            spareWeek = page
+        }
+    }
+
+    internal fun takeWeek(): ScheduleUI? {
+        val page = spareWeek ?: return null
+        spareWeek = null
+        return page.takeIf { it.root.parent == null && it.matches(viewModel.table, viewModel.courseTimes) }
+    }
+
+    private var restoredWeek = 0
+    private var restoredTable = -1
+
+    override fun onSaveInstanceState(outState: android.os.Bundle) {
+        super.onSaveInstanceState(outState)
+        if (viewModel.isTableReady() && mAdapter != null) {
+            outState.putInt("visible_table", viewModel.table.id)
+            outState.putInt("visible_week", ui.viewPager.currentItem + 1)
         }
     }
 
@@ -632,12 +647,12 @@ class ScheduleActivity : BaseActivity() {
             override fun onPageSelected(position: Int) {
                 viewModel.selectedWeek = position + 1
                 if (viewModel.currentWeek > 0) {
-                    ui.weekView.text = "第${viewModel.selectedWeek}周"
+                    ui.weekView.text = getString(R.string.schedule_week_number, viewModel.selectedWeek)
                     ui.weekDayView.text =
                             if (viewModel.selectedWeek == viewModel.currentWeek) CourseUtils.getWeekday()
                             else "非本周"
                 } else {
-                    ui.weekView.text = "第${viewModel.selectedWeek}周"
+                    ui.weekView.text = getString(R.string.schedule_week_number, viewModel.selectedWeek)
                     ui.weekDayView.text = "还没有开学哦"
                 }
                 // 手指抬起、落点已定的这一帧就给回执（理由见下面 onPageScrollStateChanged 的说明）。
@@ -755,30 +770,64 @@ class ScheduleActivity : BaseActivity() {
     }
 
     private var clockRevision = CourseClock.revision
-    private var clockDay = CourseReminderScheduler.startOfDayMillis(CourseClock.nowMillis())
+    private var clockDay = ReminderTime.startOfDayMillis(CourseClock.nowMillis())
     private val clockHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var dateReceiverRegistered = false
+    private val dateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshIfDayChanged()
+        }
+    }
     private val clockRefresh = object : Runnable {
         override fun run() {
-            val day = CourseReminderScheduler.startOfDayMillis(CourseClock.nowMillis())
-            if (clockRevision != CourseClock.revision || clockDay != day) {
-                clockRevision = CourseClock.revision
-                clockDay = day
-                ui.dateView.text = CourseUtils.getTodayDate()
-                initView()
-            }
+            refreshIfDayChanged()
             clockHandler.postDelayed(this, 1000)
         }
     }
 
+    /**
+     * 日期或虚拟时钟发生变化时重建课表页（含顶栏周几、当前周与星期轴「今天」高亮）。
+     * 普通版不跑 1 秒轮询，改由 [onResume] 与前台动态日期广播触发，兼顾零点切换与零功耗。
+     */
+    private fun refreshIfDayChanged(): Boolean {
+        val day = ReminderTime.startOfDayMillis(CourseClock.nowMillis())
+        if (clockRevision != CourseClock.revision || clockDay != day) {
+            clockRevision = CourseClock.revision
+            clockDay = day
+            ui.dateView.text = CourseUtils.getTodayDate()
+            initView()
+            return true
+        }
+        return false
+    }
+
     override fun onResume() {
         super.onResume()
+        if (!dateReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(dateReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(dateReceiver, filter)
+            }
+            dateReceiverRegistered = true
+        }
         if (CourseClock.controlsAvailable) clockHandler.post(clockRefresh)
-        if (appliedAxisScheme != null && appliedAxisScheme != currentAxisScheme()) {
+        val reloaded = refreshIfDayChanged()
+        if (!reloaded && appliedAxisScheme != null && appliedAxisScheme != currentAxisScheme()) {
             initView()
         }
     }
 
     override fun onPause() {
+        if (dateReceiverRegistered) {
+            unregisterReceiver(dateReceiver)
+            dateReceiverRegistered = false
+        }
         clockHandler.removeCallbacks(clockRefresh)
         super.onPause()
     }
@@ -787,14 +836,52 @@ class ScheduleActivity : BaseActivity() {
     private fun currentAxisScheme(): String =
             getPrefer().getString(Const.KEY_TIME_AXIS_SCHEME, "").orEmpty()
 
+    private var observingTables = false
+
+    private fun observeTablesOnce() {
+        if (observingTables) return
+        observingTables = true
+        viewModel.initTableSelectList().observe(this, Observer {
+            if (it == null) return@Observer
+            val previousSize = viewModel.tableSelectList.size
+            viewModel.tableSelectList.clear()
+            viewModel.tableSelectList.addAll(it)
+            if (ui.rvTableName.adapter == null) {
+                initTableMenu(viewModel.tableSelectList)
+            } else {
+                ui.rvTableName.adapter?.let { target ->
+                target.notifyItemRangeRemoved(0, previousSize)
+                target.notifyItemRangeInserted(0, viewModel.tableSelectList.size)
+            }
+            }
+        })
+    }
+
     private fun initView() {
+        spareWeek = null
+        clockRevision = CourseClock.revision
+        clockDay = ReminderTime.startOfDayMillis(CourseClock.nowMillis())
         initViewJob?.cancel()
         courseObservers.forEach { (liveData, observer) -> liveData.removeObserver(observer) }
         courseObservers = emptyList()
         initViewJob = launch {
             // 一张课表都没有（用户把课表删光了）时，后面所有初始化都没有依据 ——
             // 直接引导导入并结束，不要拿 null 去渲染界面和列表。
-            val table = viewModel.getDefaultTable() ?: run {
+            val loaded = try {
+                viewModel.getDefaultTable()
+            } catch (e: IllegalStateException) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                android.util.Log.e("Schedule", "无法打开课表数据库", e)
+                MaterialAlertDialogBuilder(this@ScheduleActivity)
+                        .setTitle("无法打开课表")
+                        .setMessage("当前版本无法读取课表数据库。原数据已保留，请使用兼容的版本打开，避免清除应用数据。")
+                        .setCancelable(false)
+                        .setPositiveButton("关闭") { _, _ -> finish() }
+                        .show()
+                return@launch
+            }
+            observeTablesOnce()
+            val table = loaded ?: run {
                 // 记下「没有课表」这一状态：requireTable 据此把提示从「还在加载」换成
                 // 「先导入或新建」—— 两种状态对用户是两件不同的事，出口也不同。
                 tableMissing = true
@@ -802,6 +889,10 @@ class ScheduleActivity : BaseActivity() {
                 return@launch
             }
             tableMissing = false
+            if (!CourseUtils.validTermDate(table.startDate)) {
+                table.startDate = ""
+                Toasty.error(this@ScheduleActivity, "开学日期无效，请在课表设置中重新选择日期").show()
+            }
             viewModel.table = table
             viewModel.currentWeek = CourseUtils.countWeek(viewModel.table.startDate, viewModel.table.sundayFirst)
             viewModel.selectedWeek = viewModel.currentWeek
@@ -827,7 +918,7 @@ class ScheduleActivity : BaseActivity() {
                             .show()
                 }
                 viewModel.currentWeek > 0 -> {
-                    ui.weekView.text = "第${viewModel.currentWeek}周"
+                    ui.weekView.text = getString(R.string.schedule_week_number, viewModel.currentWeek)
                 }
                 else -> {
                     ui.weekView.text = "还没有开学哦"
@@ -839,7 +930,7 @@ class ScheduleActivity : BaseActivity() {
             for (i in 1..viewModel.table.maxWeek) {
                 ui.weekToggleGroup.addView(ui.createOutlineButton().apply {
                     id = i
-                    text = i.toString()
+                    text = context.getString(courseclock.timetable.R.string.schedule_integer, i)
                     textSize = 12f
                 }, dip(48), dip(48))
             }
@@ -897,90 +988,18 @@ class ScheduleActivity : BaseActivity() {
                 // 导入的新表已经接管默认表，界面必须跟着重载，否则用户看不到刚导入的课表
                 launch { refreshAfterDefaultTableChanged() }
                 showBottomSheetDialog()
-                //ui.drawerLayout.openDrawer(Gravity.END)
-                MaterialAlertDialogBuilder(this)
-                        .setTitle("温馨提示")
-                        .setView(AppCompatTextView(this).apply {
-                            text = ViewUtils.getHtmlSpannedString(unscheduledNotice(data) +
-                                    "记得<b><font color='#fa6278'>仔细检查</font></b>有没有少课、课程信息对不对哦，不要到时候<b><font color='#fa6278'>一不小心就翘课</font></b>啦<br>解析算法不是100%可靠的哦<br>但会朝这个方向努力")
-                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                            val space = styledDimenPxSize(R.attr.dialogPreferredPadding)
-                            setPadding(space, dip(8), space, 0)
-                        })
-                        .setCancelable(false)
-                        .setPositiveButton("我知道啦", null)
-                        .show()
+                showImportSummary(data)
             }
-            Const.REQUEST_CODE_EXPORT -> {
+            Const.REQUEST_CODE_EXPORT, Const.REQUEST_CODE_EXPORT_ICS -> {
                 val uri = data?.data
-                launch {
-                    try {
-                        viewModel.exportData(uri)
-                        showShareDialog("分享课程文件", uri!!)
-                    } catch (e: Exception) {
-                        Toasty.error(this@ScheduleActivity, "导出失败>_<${e.message}")
-                    }
-                }
-            }
-            Const.REQUEST_CODE_EXPORT_ICS -> {
-                val uri = data?.data
-                launch {
-                    try {
-                        val skipped = viewModel.exportICS(uri)
-                        if (skipped.isEmpty()) {
-                            showShareDialog("分享日历文件", uri!!)
-                        } else {
-                            // 部分成功必须可见：日历少了课用户却不知道，等于给了一份错的日历。
-                            MaterialAlertDialogBuilder(this@ScheduleActivity)
-                                    .setTitle("有课程没有写入日历")
-                                    .setMessage("这些课程的时间数据有问题（或不在学期周范围内），没能写入：\n" +
-                                            skipped.joinToString("、") +
-                                            "\n\n其余课程已正常导出。")
-                                    .setPositiveButton("知道了") { _, _ ->
-                                        showShareDialog("分享日历文件", uri!!)
-                                    }
-                                    .setCancelable(false)
-                                    .show()
-                        }
-                    } catch (e: Exception) {
-                        Toasty.error(this@ScheduleActivity, "导出失败>_<${e.message}")
-                    }
+                if (uri == null) {
+                    Toasty.error(this, "导出失败，未获取到保存位置").show()
+                } else {
+                    launch { exportSchedule(viewModel, uri, requestCode == Const.REQUEST_CODE_EXPORT_ICS) }
                 }
             }
         }
         super.onActivityResult(requestCode, resultCode, data)
-    }
-
-    /**
-     * 导入结果里「教务系统还没排课、因此没进课表」的课程提示；没有这种课时返回空串。
-     *
-     * 真实数据里确实有这种课（军训、军事理论、大学物理实验A 上下）：接口 `scheduleText`
-     * 的四个字段全是 null，学校还没给它们排时间。**这不是解析失败，但用户会以为少了课**，
-     * 所以导入完立刻点名说清楚，而不是让人自己对着教务系统数。
-     */
-    private fun unscheduledNotice(data: Intent?): String {
-        val names = data?.getStringArrayListExtra(Const.EXTRA_UNSCHEDULED_COURSES).orEmpty()
-        if (names.isEmpty()) return ""
-        return "以下 ${names.size} 门课在教务系统里<b>还没有排上课时间</b>，不会出现在课表里：<br>" +
-                "<b><font color='#fa6278'>${names.joinToString("、")}</font></b><br><br>"
-    }
-
-    private fun showShareDialog(title: String, uri: Uri) {        MaterialAlertDialogBuilder(this)
-                .setTitle("分享")
-                .setMessage("成功导出至你指定的路径啦，是否还要分享出去呢？")
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton("分享") { _, _ ->
-                    val shareIntent = ShareCompat.IntentBuilder.from(this)
-                            .setChooserTitle(title)
-                            .setStream(uri)
-                            .setType("*/*")
-                            .createChooserIntent()
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(shareIntent)
-                }
-                // 不再 setCancelable(false)：文件**已经导出成功**了，这个框只是在问"还要不要顺手
-                // 分享"。用户点遮罩或按返回手势就是"不用了"，把它锁住只会让人以为卡死。
-                .show()
     }
 
     override fun onBackPressed() {

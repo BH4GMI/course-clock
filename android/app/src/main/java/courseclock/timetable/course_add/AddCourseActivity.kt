@@ -81,7 +81,7 @@ class AddCourseActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDia
         if (courseId == -1) {
             if (viewModel.editList.isEmpty()) {
                 viewModel.initData(viewModel.maxWeek)
-                adapter.notifyDataSetChanged()
+                adapter.notifyItemRangeInserted(adapter.headerLayoutCount, viewModel.editList.size)
             }
         } else if (viewModel.editList.isEmpty() || viewModel.baseBean.id != courseId) {
             launch {
@@ -98,6 +98,8 @@ class AddCourseActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDia
                     viewModel.editList.add(CourseUtils.detailBean2EditBean(it))
                 }
                 viewModel.baseBean.id = courseBaseBean.id
+                viewModel.baseBean.notAttend = courseBaseBean.notAttend
+                viewModel.baseBean.retake = courseBaseBean.retake
                 viewModel.baseBean.color = courseBaseBean.color
                 viewModel.baseBean.courseName = courseBaseBean.courseName
                 viewModel.baseBean.tableId = courseBaseBean.tableId
@@ -105,7 +107,7 @@ class AddCourseActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDia
                 etName.setText(viewModel.baseBean.courseName)
                 etName.setSelection(viewModel.baseBean.courseName.length)
                 refreshColorUi()
-                adapter.notifyDataSetChanged()
+                adapter.notifyItemRangeInserted(adapter.headerLayoutCount, viewModel.editList.size)
             }
         }
         initBottomActions()
@@ -229,7 +231,7 @@ class AddCourseActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDia
 
     /** 头部「基本信息」卡：课程名输入 + 调色板圆点选色（长按进取色器选自定义）。 */
     private fun initHeaderView(baseBean: CourseBaseBean): View {
-        val view = LayoutInflater.from(this).inflate(R.layout.item_add_course_base, null)
+        val view = LayoutInflater.from(this).inflate(R.layout.item_add_course_base, android.widget.FrameLayout(this), false)
         etName = view.findViewById(R.id.et_name)
         llColor = view.findViewById(R.id.ll_color)
         tvColorCaption = view.findViewById(R.id.tv_color_caption)
@@ -313,43 +315,32 @@ class AddCourseActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDia
             Toasty.error(this.applicationContext, "请填写课程名称").show()
             return
         }
-        if (viewModel.baseBean.id == -1 || !viewModel.updateFlag) {
-            launch {
-                val task = viewModel.checkSameName()
-                if (task != null) {
-                    viewModel.baseBean.id = task.id
-                }
-                saveData(task != null)
-            }
-        } else {
-            saveData()
-        }
-    }
-
-    private fun saveData(isSame: Boolean = false) {
+        if (viewModel.saving) return
+        if (intent.getIntExtra("id", -1) != -1 && viewModel.baseBean.id == -1) return
         launch {
-            val maxId = viewModel.getLastId()
-            if (viewModel.newId == -1) {
-                if (maxId == null) {
-                    viewModel.newId = 0
-                } else {
-                    viewModel.newId = maxId + 1
-                }
-            }
-
+            if (viewModel.saving) return@launch
+            viewModel.saving = true
             try {
-                viewModel.preSaveData(isSame)
+                viewModel.preSaveData()
                 // 小部件刷新一律以平台登记的实例为准（见 AppWidgetUtils.refreshAllWidgets）：
                 // 自建的 AppWidgetBean 表可能一行都没有（配置页只在有多张课表时才写入），
                 // 拿它当实例清单会漏刷新。
-                AppWidgetUtils.refreshAllWidgets(applicationContext)
+                try {
+                    AppWidgetUtils.refreshAllWidgets(applicationContext)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    android.util.Log.w("AddCourse", "课程已保存，小部件刷新失败", e)
+                }
                 Toasty.success(applicationContext, "保存成功").show()
                 // 新增和编辑都回 RESULT_OK：课程管理页靠这个结果重拉列表（编辑以前没人接收结果，
                 // 列表停在旧数据）。course 参数只对「新增」有用，多带不伤。
                 setResult(Activity.RESULT_OK, Intent().putExtra("course", viewModel.baseBean))
                 finish()
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Toasty.error(applicationContext, e.message ?: "发生异常", Toast.LENGTH_LONG).show()
+            } finally {
+                viewModel.saving = false
             }
         }
     }

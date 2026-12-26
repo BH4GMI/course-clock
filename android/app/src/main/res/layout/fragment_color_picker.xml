@@ -13,7 +13,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="24dp"
         android:gravity="center"
-        android:text="选择颜色"
+        android:text="@string/label_fragment_color_picker_4"
         android:textStyle="bold" />
 
     <courseclock.timetable.widget.colorpicker.ColorPickerView
@@ -43,7 +43,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:layout_marginStart="24dp"
-            android:text="#" />
+            android:text="@string/label_fragment_color_picker_5" />
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/et_color"
@@ -70,14 +70,14 @@
             style="@style/DialogButtonStyle"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:text="取消" />
+            android:text="@string/label_fragment_color_picker_6" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_save"
             style="@style/DialogButtonStyle"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:text="保存"
+            android:text="@string/label_fragment_color_picker_7"
             android:textStyle="bold" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

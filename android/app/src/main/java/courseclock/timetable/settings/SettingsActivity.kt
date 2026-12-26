@@ -162,7 +162,7 @@ class SettingsActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDial
                 // 这里只负责"算完刷新"。刷新用整表通知：受影响的是跨多个位置的若干行，
                 // 逐个算下标再 notifyItemChanged 反而更容易漏。
                 settingsList.refreshAvailability()
-                mAdapter.notifyDataSetChanged()
+                mAdapter.notifyItemRangeChanged(0, mAdapter.itemCount)
                 if (isChecked) {
                     warnIfNotificationsDisabled()
                     warnIfBatteryRestricted()
@@ -212,7 +212,7 @@ class SettingsActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDial
     }
 
     private fun refreshDependencies() {
-        if (settingsList.refreshAvailability()) mAdapter.notifyDataSetChanged()
+        if (settingsList.refreshAvailability()) mAdapter.notifyItemRangeChanged(0, mAdapter.itemCount)
     }
 
     private fun applyNotifications() {
@@ -418,7 +418,7 @@ class SettingsActivity : BaseListActivity(), ColorPickerFragment.ColorPickerDial
                 }
             }
             SettingRowId.TIME_AXIS_SCHEME -> {
-                val values = arrayOf("", "A", "B", "C")
+                val values = arrayOf("", "A", "B")
                 val labels = values.map { settingsList.schemeLabelOf(it) }
                 val current = values.indexOf(getPrefer().getString(Const.KEY_TIME_AXIS_SCHEME, "").orEmpty())
                         .coerceAtLeast(0)

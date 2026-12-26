@@ -52,9 +52,13 @@ class TimeSettingsFragment : BaseFragment() {
                     viewModel.initTimeTableData(viewModel.timeTableList[position].id)
                 }
             } else {
+                val previousSize = viewModel.timeList.size
                 viewModel.timeList.clear()
                 viewModel.timeList.addAll(it)
-                recyclerView.adapter?.notifyDataSetChanged()
+                recyclerView.adapter?.let { target ->
+                    target.notifyItemRangeRemoved(1, previousSize)
+                    target.notifyItemRangeInserted(1, viewModel.timeList.size)
+                }
             }
         })
     }
@@ -65,7 +69,7 @@ class TimeSettingsFragment : BaseFragment() {
             val selectTimeDialog = SelectTimeDetailFragment.newInstance(this.position, position)
             selectTimeDialog.setListener(object : SelectTimeDetailFragment.DialogResultListener {
                 override fun refreshTimeResult() {
-                    adapter.notifyDataSetChanged()
+                    adapter.notifyItemRangeChanged(0, adapter.itemCount)
                 }
             })
             selectTimeDialog.isCancelable = false
@@ -77,7 +81,7 @@ class TimeSettingsFragment : BaseFragment() {
     }
 
     private fun initHeaderView(adapter: TimeSettingsAdapter): View {
-        val view = LayoutInflater.from(activity).inflate(R.layout.item_time_detail_header, null)
+        val view = LayoutInflater.from(activity).inflate(R.layout.item_time_detail_header, android.widget.FrameLayout(requireContext()), false)
         val llLength = view.findViewById<LinearLayoutCompat>(R.id.ll_set_length)
         val switch = view.findViewById<SwitchCompat>(R.id.s_time_same)
         if (viewModel.timeTableList[position].sameLen) {
@@ -98,10 +102,10 @@ class TimeSettingsFragment : BaseFragment() {
         val tvTimeLen = view.findViewById<AppCompatTextView>(R.id.tv_time_length)
         val seekBar = view.findViewById<AppCompatSeekBar>(R.id.sb_time_length)
         seekBar.progress = viewModel.timeTableList[position].courseLen - 30
-        tvTimeLen.text = viewModel.timeTableList[position].courseLen.toString()
+        tvTimeLen.text = getString(R.string.schedule_integer, viewModel.timeTableList[position].courseLen)
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                tvTimeLen.text = "${progress + 30}"
+                tvTimeLen.text = getString(R.string.schedule_integer, progress + 30)
                 viewModel.refreshEndTime(progress + 30)
                 viewModel.timeTableList[position].courseLen = progress + 30
             }
@@ -110,7 +114,7 @@ class TimeSettingsFragment : BaseFragment() {
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                adapter.notifyDataSetChanged()
+                adapter.notifyItemRangeChanged(0, adapter.itemCount)
             }
 
         })

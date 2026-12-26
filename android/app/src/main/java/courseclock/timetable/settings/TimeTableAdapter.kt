@@ -22,8 +22,8 @@ class TimeTableAdapter(layoutResId: Int, data: MutableList<TimeTableBean>, var s
         if (item == null) return
         val isSelected = item.id == selectedId
         helper.setText(R.id.tv_time_name, item.name)
-        helper.setTextColor(R.id.tv_time_name, if (isSelected) context.styledColor(R.attr.colorPrimary)
-        else context.styledColor(R.attr.colorOnBackground))
+        helper.setTextColor(R.id.tv_time_name, if (isSelected) context.styledColor(androidx.appcompat.R.attr.colorPrimary)
+        else context.styledColor(com.google.android.material.R.attr.colorOnBackground))
         val summary = summaries[item.id]
         helper.setText(R.id.tv_time_summary, if (summary != null) {
             context.getString(R.string.time_table_summary, summary.first, summary.second)
@@ -33,6 +33,6 @@ class TimeTableAdapter(layoutResId: Int, data: MutableList<TimeTableBean>, var s
         helper.setVisible(R.id.tv_time_check, isSelected)
         helper.setVisible(R.id.iv_time_chevron, !isSelected)
         helper.getView<AppCompatImageView>(R.id.iv_time_chevron).setColorFilter(
-                context.styledColor(R.attr.colorOnBackground))
+                context.styledColor(com.google.android.material.R.attr.colorOnBackground))
     }
 }

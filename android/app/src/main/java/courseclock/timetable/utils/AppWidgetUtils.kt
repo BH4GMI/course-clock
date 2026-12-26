@@ -385,12 +385,6 @@ object AppWidgetUtils {
         else -> "${day.courses.size}节 · 已上${day.completed.size}节"
     }
 
-    private fun notifyCourseLists(appWidgetManager: AppWidgetManager, appWidgetId: Int, vararg viewIds: Int) {
-        for (viewId in viewIds) {
-            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, viewId)
-        }
-    }
-
     /** 历史课表可能包含无效开学日期，按学期未开始处理。 */
     private fun safeCountWeek(startDate: String, sundayFirst: Boolean): Int =
             try {

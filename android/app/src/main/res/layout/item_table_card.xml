@@ -56,7 +56,7 @@
                 android:layout_marginTop="2dp"
                 android:alpha="0.85"
                 android:includeFontPadding="false"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 tools:text="1-16 周" />
         </androidx.appcompat.widget.LinearLayoutCompat>
 

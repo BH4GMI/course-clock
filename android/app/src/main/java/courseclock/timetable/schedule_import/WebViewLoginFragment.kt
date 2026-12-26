@@ -132,6 +132,8 @@ class WebViewLoginFragment : BaseFragment() {
         return binding.root
     }
 
+    // 教务登录表单依赖脚本，禁止混合明文资源。
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         ViewUtils.resizeStatusBar(requireContext().applicationContext, binding.root.findViewById(R.id.v_status))
@@ -149,9 +151,7 @@ class WebViewLoginFragment : BaseFragment() {
                 .show()
 
         binding.wvCourse.settings.javaScriptEnabled = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            binding.wvCourse.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        }
+        binding.wvCourse.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         binding.wvCourse.addJavascriptInterface(InJavaScriptLocalObj(), "local_obj")
         binding.wvCourse.webViewClient = object : WebViewClient() {
 
@@ -257,7 +257,7 @@ class WebViewLoginFragment : BaseFragment() {
                 }
                 zoom = valueInt
                 binding.wvCourse.settings.textZoom = zoom
-                binding.chipZoom.text = "文字缩放 $zoom%"
+                binding.chipZoom.text = getString(courseclock.timetable.R.string.login_zoom, zoom)
                 binding.wvCourse.reload()
                 dialog.dismiss()
             }
@@ -512,20 +512,6 @@ class WebViewLoginFragment : BaseFragment() {
         views.wvCourse.postDelayed(tick, SUES_PROBE_INTERVAL_MS)
     }
 
-    private fun suesOrigin(url: String): String =
-            Regex("""^https?://[^/]+""").find(url)?.value.orEmpty()
-
-    private fun suesAbsolute(origin: String, href: String?): String? {
-        if (href.isNullOrBlank()) return null
-        return if (href.startsWith("http")) href else origin + href
-    }
-
-    /** 两个地址是不是同一个页面。只忽略末尾斜杠，避免把「跳走后的新页面」误判成原页面。 */
-    private fun suesSamePage(probed: String?, current: String?): Boolean {
-        if (probed.isNullOrEmpty() || current.isNullOrEmpty()) return false
-        return probed.trimEnd('/') == current.trimEnd('/')
-    }
-
     /**
      * 统一身份认证页上的几件小事，都不涉及凭据。
      *
@@ -731,15 +717,6 @@ class WebViewLoginFragment : BaseFragment() {
     }
 
     companion object {
-        /** 课表页路径。 */
-        private const val SUES_COURSE_TABLE_PATH = "/student/for-std/course-table"
-
-        /** 教学服务中心（jxfw）的 SSO 入口：从服务门户点「教学服务信息系统」走的就是它，免二次登录。 */
-        private const val SUES_SSO_PATH = "/student/sso/login"
-
-        /** 教学服务中心在 WebVPN 下的地址形态：/https/<主机编码>/student/… */
-        private val SUES_JXFW_URL = Regex("""/https/[0-9a-f]+/student/""")
-
         /** 探测结果里表示「已登录的 WebVPN 门户，且页面上带着教学服务中心入口」。 */
         private const val SUES_PROBE_PORTAL = "portal"
 

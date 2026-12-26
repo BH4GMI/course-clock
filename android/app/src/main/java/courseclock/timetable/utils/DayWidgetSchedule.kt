@@ -14,7 +14,7 @@ object DayWidgetSchedule {
         val now = nowMillis()
         val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now))
         return courses.filter { times.isFinished(it, clock) }
-                .sortedBy { CourseReminderScheduler.minutesOfDay(times.startOf(it)) }
+                .sortedBy { ReminderTime.minutesOfDay(times.startOf(it)) }
     }
 
     /** 当前课程优先，其次按真实开课时间显示未来课程；今天已结束的课程不再显示。 */
@@ -22,8 +22,8 @@ object DayWidgetSchedule {
         val now = nowMinutes(nowMillis)
         fun priority(course: CourseBean): Int {
             if (now == null) return 1
-            val end = CourseReminderScheduler.minutesOfDay(times.endOf(course))
-            val start = CourseReminderScheduler.minutesOfDay(times.startOf(course))
+            val end = ReminderTime.minutesOfDay(times.endOf(course))
+            val start = ReminderTime.minutesOfDay(times.startOf(course))
             return when {
                 end != null && end <= now -> 2
                 start != null && end != null && start <= now && now < end -> 0
@@ -31,7 +31,7 @@ object DayWidgetSchedule {
             }
         }
         return courses.filter { priority(it) != 2 }.sortedWith(compareBy<CourseBean> { priority(it) }
-                .thenBy { CourseReminderScheduler.minutesOfDay(times.startOf(it)) ?: Int.MAX_VALUE })
+                .thenBy { ReminderTime.minutesOfDay(times.startOf(it)) ?: Int.MAX_VALUE })
     }
 
     /** 今天尚未结束的课程，保持输入顺序；历史课程由 completedCourses 独立提供。 */
@@ -48,8 +48,8 @@ object DayWidgetSchedule {
      * 总好过把一节还没开始的课写成正在上。
      */
     fun isOngoing(times: CourseTimes, course: CourseBean, nowMillis: () -> Long): Boolean {
-        val start = CourseReminderScheduler.minutesOfDay(times.startOf(course)) ?: return false
-        val end = CourseReminderScheduler.minutesOfDay(times.endOf(course)) ?: return false
+        val start = ReminderTime.minutesOfDay(times.startOf(course)) ?: return false
+        val end = ReminderTime.minutesOfDay(times.endOf(course)) ?: return false
         val now = nowMinutes(nowMillis) ?: return false
         return start <= now && now < end
     }
@@ -101,20 +101,6 @@ object DayWidgetSchedule {
     }
 
     /**
-     * 把月份、星期与课程数拼成表头第二行；取不出来的部分自动略过。
-     *
-     * 表头**现在恢复显示课程计数**（设计稿 2026-09-18 的表头口径：`9月 · 周五 · 3 节 · 已上 1`；
-     * 落地的文案是 `3节 · 已上1节`，见 [AppWidgetUtils.daySummary]）；
-     * 前一版曾经去掉计数，理由是正文已经用「另有 N 节待上」表达过余课 —— 这两处说的不是一件事：
-     * 表头给的是"今天总共几节、已上几节"，正文给的是"当前这节之外还剩几节"。
-     * 正式表头由 `AppWidgetUtils.daySummary` 直接拼（它要拿到同一份装载结果），本函数留给预览图。
-     */
-    fun summaryText(monthDay: String, weekDay: String, courseCount: Int): String {
-        val today = if (courseCount > 0) "今天 $courseCount 节课" else "今天没有课"
-        return listOf(monthDay, weekDay, today).filter { it.isNotEmpty() }.joinToString(" · ")
-    }
-
-    /**
      * 头部那个大字号日期：「9月15日」取出「15」。
      *
      * 取不出来（换语言、换了日期格式）时原样返回整串 —— 显示成「9月15日」也比显示空白好，
@@ -123,16 +109,8 @@ object DayWidgetSchedule {
     fun dayOfMonth(date: String): String =
             Regex("(\\d+)\\s*日").find(date)?.groupValues?.get(1)?.plus("日") ?: date
 
-    /**
-     * 大字号日期左边那行小字的月份：「9月15日」→「9月」；取不出来时返回空串，调用方不显示。
-     *
-     * 与 [dayOfMonth] 是同一串日期的两个部分：大字拿日、小字拿月。
-     */
-    fun monthOf(date: String): String =
-            Regex("(\\d+)\\s*月").find(date)?.let { "${it.groupValues[1]}月" } ?: ""
-
     private fun nowMinutes(nowMillis: () -> Long): Int? {
         val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis()))
-        return CourseReminderScheduler.minutesOfDay(clock)
+        return ReminderTime.minutesOfDay(clock)
     }
 }

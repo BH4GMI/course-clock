@@ -30,7 +30,7 @@
         android:includeFontPadding="false"
         android:maxLines="1"
         android:ellipsize="end"
-        android:text="今日日程"
+        android:text="@string/label_today_course_app_widget_51"
         android:textSize="12sp"
         tools:textColor="#181818" />
 
@@ -54,7 +54,7 @@
         android:gravity="end|center_vertical"
         android:includeFontPadding="false"
         android:maxLines="1"
-        android:text="3节 · 已上1节"
+        android:text="@string/label_today_course_app_widget_52"
         android:textSize="12sp"
         android:fontFamily="sans-serif-medium"
         tools:textColor="#83838C" />

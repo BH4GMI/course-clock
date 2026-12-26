@@ -167,21 +167,29 @@ class SuesConflictTableTest {
 
     @Test
     fun otherSchemeBlocksShiftToTheirRealTime() {
-        // D 楼（C 方案）第 3~4 节是 10:15~11:35，默认分组（B）第 3~4 节是 09:55~11:15：
-        // 整段晚 20 分钟，而 B 第 3 行区间长 80 分钟 → 偏离 20/80 = 25% 行高 = 14px（行高 56）。
+        // D 楼（C 方案）第 3~4 节是 10:15~11:35，默认分组（B）第 3~4 节是 09:55~11:15（连堂两行高 114px、80 分钟）：
+        // 整段晚 20 分钟 → 按两行连堂格总高比例下移 round(20/80 × 114) = 29px（约半个单行高），位移清晰且不过头。
         val b = times.blockBox(3, 2, "B", 56, 2)
         val c = times.blockBox(3, 2, "C", 56, 2)
         assertEquals("时长一样，块高不该变", b.height, c.height)
-        assertEquals("整块下移 25% 行高", b.top + 14, c.top)
+        assertEquals("整块按两行连堂格下移 25%（约半行）", b.top + 29, c.top)
 
-        // A 楼（A 方案）第 4~5 节是 10:40~12:00：10:40 落在默认分组第 4 行（09:55~11:15）的
-        // 45/80 = 56.25% → 下移 32px；但它的真实时长只有 80 分钟，而它占的第 4、5 行合起来
-        // 标着 125 分钟 —— 严格按时间算块高只有 82px，比两行（114px）还矮，看起来就是"被压扁"。
-        // 所以块高有下限：**永不小于它占的节次高度**，时间差异只体现在整块下移。
+        // A 楼（A 方案）第 4~5 节是 10:40~12:00，下课时刻与默认轴第 5 节末尾（12:00）对齐：
+        // 既保持两行块高不被压扁，也不越过 12:00 侵入下午第 6 节。
         val a = times.blockBox(4, 2, "A", 56, 2)
         val natural = times.blockBox(4, 2, "", 56, 2)
-        assertEquals("上边下移 round(0.5625 × 56)", natural.top + 32, a.top)
+        assertEquals("A 楼 4~5 节底边对齐 12:00、上边贴第 4 行", natural.top, a.top)
         assertEquals("块高不许被压扁：4~5 节永远是两行高", natural.height, a.height)
+
+        // 任何上午 3~5 节课程都不得与第 1~2 节（08:15~09:35）或下午第 6~7 节（13:20~14:40）发生像素重叠。
+        val first12 = times.blockBox(1, 2, "B", 56, 2)
+        val afternoon67 = times.blockBox(6, 2, "B", 56, 2)
+        for (morningBox in listOf(b, c, a)) {
+            assertTrue("上午课 ${morningBox.top} 不得侵入第 1~2 节底边 ${first12.top + first12.height}",
+                    morningBox.top >= first12.top + first12.height)
+            assertTrue("上午课底边 ${morningBox.top + morningBox.height} 不得侵入下午第 6~7 节顶边 ${afternoon67.top}",
+                    morningBox.top + morningBox.height <= afternoon67.top)
+        }
     }
 
     @Test

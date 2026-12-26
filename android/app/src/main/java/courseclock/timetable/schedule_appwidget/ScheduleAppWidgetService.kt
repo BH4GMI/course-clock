@@ -2,7 +2,7 @@ package courseclock.timetable.schedule_appwidget
 
 import android.content.Intent
 import android.appwidget.AppWidgetManager
-import android.graphics.Rect
+import courseclock.timetable.utils.OverlapLayout
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -190,51 +190,28 @@ class ScheduleAppWidgetService : RemoteViewsService() {
                     ?: return
             ll.removeAllViews()
             if (data == null || data.isEmpty()) return
-            val occupied = ArrayList<Pair<Rect, TipTextView>>()
-            for (c in data.sortedWith(compareBy<CourseBean> { !it.inWeek(week) }.thenBy { it.notAttend })) {
-
-                // 过期的不显示
-                if (c.endWeek < week) {
-                    continue
-                }
-
-                val isOtherWeek = (week % 2 == 0 && c.type == 1) || (week % 2 == 1 && c.type == 2)
-                        || (c.startWeek > week)
-
-                if (!table.showOtherWeekCourse && isOtherWeek) continue
-
-                var isError = false
-
-                if (c.step <= 0) {
-                    c.step = 1
-                    isError = true
-                }
-                if (c.startNode <= 0) {
-                    c.startNode = 1
-                    isError = true
-                }
-                if (c.startNode > table.nodes) {
-                    c.startNode = table.nodes
-                    isError = true
-                }
-                if (c.startNode + c.step - 1 > table.nodes) {
-                    c.step = table.nodes - c.startNode + 1
-                    isError = true
-                }
-
+            data class Slot(val course: CourseBean, val other: Boolean, val invalid: Boolean)
+            val inputs = data.mapNotNull { original ->
+                if (original.endWeek < week) return@mapNotNull null
+                val other = !original.inWeek(week)
+                if (other && !table.showOtherWeekCourse) return@mapNotNull null
+                val start = original.startNode.coerceIn(1, table.nodes.coerceAtLeast(1))
+                val length = original.step.coerceIn(1, (table.nodes - start + 1).coerceAtLeast(1))
+                val invalid = start != original.startNode || length != original.step
+                val c = original.copy(startNode = start, step = length)
+                val box = ui.blockBoxOf(snap.times, start, length, c.timeGroup)
+                val priority = (if (other) 2 else 0) + (if (c.notAttend) 1 else 0)
+                OverlapLayout.Input(Slot(c, other, invalid), priority, box.top, box.height)
+            }
+            for (box in OverlapLayout.layout(inputs)) {
+                if (box.hidden) continue
+                val (c, isOtherWeek, isError) = box.item
                 val textView = TipTextView(applicationContext)
-
-                val box = ui.blockBoxOf(snap.times, c.startNode, c.step, c.timeGroup)
-                val bounds = Rect(0, box.top, 1, box.top + box.height)
-                val covered = occupied.filter { Rect.intersects(it.first, bounds) }
-                if (covered.isNotEmpty()) {
-                    // 按真实绘制区域防止叠字，连堂、错峰和不同开始节次同样有效。
-                    covered.forEach { (_, winner) ->
-                        winner.widgetOverlapCount++
-                        winner.showMultiTip = true
-                    }
-                    continue
-                }
+                textView.widgetOverlapCount = box.hiddenOverlapCount
+                textView.showMultiTip = box.hiddenOverlapCount > 0
+                // 周组件各块必须互不相交。只在最长可见段排版，避免窄缝裁断文字。
+                val segment = OverlapLayout.firstVisibleSegment(
+                        box.height, box.occludedLocalRanges, minHeight = box.height)
 
                 // 今天这一列、且此刻正在上的那一节：描边换成强调色（设计稿的"当前节次"标记），
                 // 让它在满屏同色块里被一眼认出来。判据走 DayWidgetSchedule.isOngoing ——
@@ -275,12 +252,10 @@ class ScheduleAppWidgetService : RemoteViewsService() {
 
                 // 与主课表同一套摆放规则：位置问 ui 要（ui.blockBoxOf），行高行距只有 ScheduleUI 一份。
                 ll.addView(textView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                        box.height).apply {
+                        segment.height).apply {
                     gravity = Gravity.TOP
-                    topMargin = box.top
+                    topMargin = box.top + segment.top
                 })
-
-                occupied.add(bounds to textView)
             }
         }
 

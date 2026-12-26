@@ -46,11 +46,12 @@ class AutoAxisSchemeTest {
 
     @Test
     fun `a long lab course does not drag the axis away from the morning courses`() {
-        // 三门 A 楼 1~10 节的长实验（对轴无所谓，偏移恒为 0）+ 一门 E 楼 3~4 节
+        // 三门 A 楼 1~10 节的长实验（对轴无所谓，偏移恒为 0）+ 一门 E 楼 3~4 节：
+        // 坐标轴统一锚定 09:55（A/B），3~4 节连堂优先落到 B（09:55~11:15），E 楼课向下偏移半行
         val axis = choose(
                 placement(1, 1, 10, "A"), placement(2, 1, 10, "A"), placement(4, 1, 10, "A"),
                 placement(3, 3, 2, "C"))
-        assertEquals("长实验课不该把轴拉到 A", "C", axis)
+        assertEquals("长实验课不该把轴拉到 A，且统一 09:55 坐标轴选 B", "B", axis)
     }
 
     @Test
@@ -64,16 +65,16 @@ class AutoAxisSchemeTest {
 
     @Test
     fun `a placement ending inside the morning periods does count`() {
-        // 第 1~4 节：上边锚在第 1 行（三套相同），下边锚在第 4 行（三套不同）—— 它有偏好
+        // 第 1~4 节：在 09:55 基准候选（A/B）中，B 的第 3~4 节连堂偏移更小
         val axis = choose(placement(1, 1, 4, "C"))
-        assertEquals("1~4 节的课应当选它自己的那套", "C", axis)
+        assertEquals("1~4 节的 C 方案课在 09:55 基准下选 B", "B", axis)
     }
 
     @Test
     fun `a placement starting inside the morning periods does count`() {
-        // 第 3~9 节：上边锚在第 3 行，三套各不相同 —— 它有偏好
-        assertEquals("3~9 节的课应当选它自己的那套", "C", choose(placement(1, 3, 7, "C")))
-        // 第 4~5 节在 A 方案里同属 10:40~12:00 一格，锚在第 4、5 行上
+        // 第 3~9 节：在 09:55 基准候选（A/B）中，B 的第 3 节区间更接近 C
+        assertEquals("3~9 节的 C 方案课在 09:55 基准下选 B", "B", choose(placement(1, 3, 7, "C")))
+        // 第 4~5 节在 A 方案里同属 10:40~12:00 一格，锚在第 4、5 行上（同样以 09:55 为第 3 节起点）
         assertEquals("A 楼第 4~5 节应当选 A", "A", choose(placement(1, 4, 2, "A")))
     }
 
@@ -88,12 +89,13 @@ class AutoAxisSchemeTest {
     }
 
     @Test
-    fun `the axis with the least total misalignment wins`() {
-        // 三门 E 楼 3~4 节（C 方案）对一门 B 楼 3~4 节：C 的总偏移更小
+    fun `the axis keeps 0955 origin even when C courses outnumber B`() {
+        // 三门 E 楼 3~4 节（C 方案 10:15）对一门 B 楼 3~4 节（B 方案 09:55）：
+        // 坐标轴统一锚定 09:55（B 方案），避免 09:55 的课向上侵入第 1~2 节
         val axis = choose(
                 placement(3, 3, 2, "C"), placement(6, 3, 2, "C"), placement(2, 3, 2, "C"),
                 placement(4, 3, 2, "B"))
-        assertEquals("多数课所在的那套偏移最小", "C", axis)
+        assertEquals("统一 09:55 坐标起点，不选晚开的 C 方案", "B", axis)
     }
 
     @Test

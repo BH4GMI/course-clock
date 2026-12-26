@@ -49,7 +49,9 @@ import android.provider.Settings
  */
 object BatteryOptimization {
 
-    fun miuiIntent(context: Context): Intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+    // 用户主动开启准时课程提醒，需经系统确认电池豁免。
+    @android.annotation.SuppressLint("BatteryLife")
+    fun miuiIntent(context: Context): Intent = Intent(if (Build.VERSION.SDK_INT >= 23) Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS else Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             .setPackage("com.miui.securitycenter")
             .setData(Uri.parse("package:${context.packageName}"))
 
@@ -66,7 +68,9 @@ object BatteryOptimization {
         false
     }
 
-    fun aospIntent(context: Context): Intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+    // 用户主动开启准时课程提醒，需经系统确认电池豁免。
+    @android.annotation.SuppressLint("BatteryLife")
+    fun aospIntent(context: Context): Intent = Intent(if (Build.VERSION.SDK_INT >= 23) Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS else Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             .setPackage("com.android.settings")
             .setData(Uri.parse("package:${context.packageName}"))
 
@@ -93,37 +97,12 @@ object BatteryOptimization {
     }
 
     /**
-     * 申请豁免。已豁免时什么都不做（调用方应先查 [isExempt]）。
-     *
-     * 用 `package:` 形式的 data 让系统直接定位到本 App，弹出的是"是否允许 [App] 不受
-     * 电池优化限制"的点按确认框，而不是让用户自己去列表里找。
-     */
-    @SuppressLint("BatteryLife")
-    fun request(context: Context) {
-        val intent = aospIntent(context).apply {
-            // 从设置页/广播接收器发起时可能不在前台，加一个任务栈标志更稳。
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            // 个别定制系统没有这个 Activity。退回"打开电池优化设置列表"，让用户自己找 —— 
-            // 这是降级路径，不是主路径，所以只在真的点不动时才走，并且要让用户看到说明。
-            try {
-                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                        .setPackage("com.android.settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (fallback: RuntimeException) {
-                android.widget.Toast.makeText(context, "无法打开系统电池设置，请在系统设置中搜索电池优化", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    /**
      * 明确交给 Android 设置，避免 HyperOS 优先级更高的处理器截获。
      * 已豁免时打开优化列表，授权页会直接退出。结果码不代表授权；返回后重新查询。
      */
     @SuppressLint("BatteryLife")
     fun requestForResult(activity: Activity, requestCode: Int): Boolean {
+        if (Build.VERSION.SDK_INT < 23) return false
         val intent = if (isExempt(activity)) {
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     .setPackage("com.android.settings")
@@ -140,22 +119,5 @@ object BatteryOptimization {
                 false
             }
         }
-    }
-
-    /**
-     * 打开 HyperOS/MIUI 的「省电策略」页（用户手动设置的「无限制」就在这里）。
-     * 私有组件：厂商可能改名或移除，调用方必须准备好降级。返回是否成功拉起。
-     */
-    fun openMiuiPowerKeeper(activity: Activity): Boolean = try {
-        activity.startActivity(Intent().apply {
-            component = android.content.ComponentName(
-                    "com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
-            putExtra("package_name", activity.packageName)
-            putExtra("package_label", activity.getString(activity.applicationInfo.labelRes))
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
-        true
-    } catch (e: Exception) {
-        false
     }
 }

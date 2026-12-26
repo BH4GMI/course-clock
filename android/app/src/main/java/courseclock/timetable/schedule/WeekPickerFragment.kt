@@ -64,14 +64,14 @@ class WeekPickerFragment : BaseDialogFragment() {
         for (week in 1..maxWeek) {
             val selected = week == currentWeek
             grid.addView(AppCompatTextView(ctx).apply {
-                text = week.toString()
+                text = context.getString(courseclock.timetable.R.string.schedule_integer, week)
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
                 // 文字色一律走主题属性：深浅两套主题都不用再写第二份（选中项压在强调色上，
                 // 取的是"强调色之上的前景色"，不是写死白字）。
                 setTextColor(ctx.styledColor(
-                        if (selected) R.attr.colorOnPrimary else R.attr.colorOnBackground))
+                        if (selected) com.google.android.material.R.attr.colorOnPrimary else com.google.android.material.R.attr.colorOnBackground))
                 if (selected) typeface = Typeface.DEFAULT_BOLD
                 background = chipBackground(ctx, selected)
                 // 不要给 GridLayout 的 spec 加权重：带权重的 spec 在 GridLayout 里是"扩展填满

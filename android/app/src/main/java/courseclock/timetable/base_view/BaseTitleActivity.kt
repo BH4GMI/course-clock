@@ -31,16 +31,16 @@ abstract class BaseTitleActivity : BaseActivity() {
     }
 
     open fun createTitleBar() = LinearLayoutCompat(this).apply {
-        setBackgroundColor(styledColor(R.attr.colorSurface))
+        setBackgroundColor(styledColor(com.google.android.material.R.attr.colorSurface))
         setPadding(0, getStatusBarHeight(), 0, 0)
         val outValue = TypedValue()
-        theme.resolveAttribute(R.attr.selectableItemBackgroundBorderless, outValue, true)
+        theme.resolveAttribute(androidx.appcompat.R.attr.selectableItemBackgroundBorderless, outValue, true)
 
         addView(AppCompatImageButton(context).apply {
             setImageResource(R.drawable.ic_back)
             setBackgroundResource(outValue.resourceId)
             setPadding(dip(8))
-            setColorFilter(styledColor(R.attr.colorOnBackground))
+            setColorFilter(styledColor(com.google.android.material.R.attr.colorOnBackground))
             setOnClickListener {
                 // 返回箭头和行/按钮一样该有触感回执；先前只有设置列表的行接了 Haptics，
                 // 于是"关于 / 设置 / 课表管理"这些页面的左上角返回按下去是没反应的。

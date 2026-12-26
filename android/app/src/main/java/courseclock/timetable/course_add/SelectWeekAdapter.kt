@@ -18,7 +18,7 @@ class SelectWeekAdapter(layoutResId: Int, max: Int, private val intData: List<In
             helper.setBackgroundResource(R.id.tv_num, R.drawable.week_selected_bg)
         } else {
             val v = helper.getView<SquareTextView>(R.id.tv_num)
-            v.setTextColor(v.styledColor(R.attr.colorOnSurface))
+            v.setTextColor(v.styledColor(com.google.android.material.R.attr.colorOnSurface))
             v.background = null
         }
     }

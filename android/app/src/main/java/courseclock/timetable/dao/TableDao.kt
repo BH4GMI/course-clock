@@ -28,20 +28,26 @@ interface TableDao {
         return id
     }
 
+    @Transaction
+    suspend fun updateTable(tableBean: TableBean) {
+        val current = getTableById(tableBean.id) ?: return
+        updateSettings(tableBean.copy(type = current.type))
+    }
+
     @Update
-    suspend fun updateTable(tableBean: TableBean)
+    suspend fun updateSettings(tableBean: TableBean)
 
     @Query("select max(id) from tablebean")
     suspend fun getLastId(): Int?
 
     @Transaction
     suspend fun changeDefaultTable(oldId: Int, newId: Int) {
-        resetOldDefaultTable(oldId)
-        setNewDefaultTable(newId)
+        // 调用方持有的 oldId 可能已经过期。目标消失时保留原来的默认表。
+        if (getTableById(newId) != null) selectDefault(newId)
     }
 
-    @Query("update tablebean set type = 0 where id = :oldId")
-    suspend fun resetOldDefaultTable(oldId: Int)
+    @Query("update tablebean set type = case when id = :newId then 1 else 0 end where type = 1 or id = :newId")
+    suspend fun selectDefault(newId: Int)
 
     @Query("update tablebean set type = 1 where id = :newId")
     suspend fun setNewDefaultTable(newId: Int)
@@ -74,19 +80,6 @@ interface TableDao {
 
     @Query("select id, tableName, background, maxWeek, nodes, type from tablebean")
     suspend fun getTableSelectList(): List<TableSelectBean>
-
-    /**
-     * 课表张数，**同步**读。
-     *
-     * 小部件配置页要在「画出来之前」决定弹不弹（只有一张课表就不该弹），而 `onCreate` 里起的协程
-     * 最早也要让出一帧、页面会闪一下，所以这里必须能同步拿到。本工程的 Room 实例开了
-     * `allowMainThreadQueries()`，且同文件已有 [getDefaultTableSync] / [getTableByIdSync]
-     * 的先例，口径一致。
-     *
-     * 只数张数、不取整行：判定只需要知道"有没有得选"。
-     */
-    @Query("select count(*) from tablebean")
-    fun countTablesSync(): Int
 
     /** 每张课表的课程数，多课表页的「N 门课程」副标题用；没课的表不在结果里，使用方按 0 处理。 */
     @Query("select tableId as tableId, count(*) as courseCount from coursebasebean group by tableId")

@@ -14,6 +14,13 @@ import courseclock.timetable.dao.*
 abstract class AppDatabase : RoomDatabase() {
 
     companion object {
+        internal val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE CourseBaseBean ADD COLUMN notAttend INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE CourseBaseBean ADD COLUMN retake INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /**
          * v10 → v11：CourseDetailBean 主键补 room、endWeek（同门课同时段多教室的排课
          * 不再被 REPLACE 吞掉）。room 原可空、新表非空，搬运时 COALESCE 归一为 ''。
@@ -61,11 +68,8 @@ abstract class AppDatabase : RoomDatabase() {
                     Room.databaseBuilder(context.applicationContext,
                             AppDatabase::class.java, "wakeup")
                             .allowMainThreadQueries()
-                            // 有真实迁移（如 MIGRATION_10_11）时走迁移保数据；
-                            // 没写的未来版本仍按个人 fork 策略直接重建，
-                            // 课表数据由 .wakeup_schedule 文件重新导入即可
-                            .addMigrations(MIGRATION_10_11)
-                            .fallbackToDestructiveMigration()
+                            // 未知版本保留原库，不允许 Room 删除全部用户课表。
+                            .addMigrations(MIGRATION_9_10, MIGRATION_10_11)
                             .build()
                             .also { INSTANCE = it }
                 }

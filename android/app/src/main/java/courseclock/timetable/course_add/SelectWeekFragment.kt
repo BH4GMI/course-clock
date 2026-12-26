@@ -39,7 +39,7 @@ class SelectWeekFragment : BaseDialogFragment() {
         arguments?.let {
             position = it.getInt("position")
         }
-        colorSurface = requireContext().styledColor(R.attr.colorOnSurface)
+        colorSurface = requireContext().styledColor(com.google.android.material.R.attr.colorOnSurface)
         liveData.observe(this, Observer {
             if (it?.size == viewModel.maxWeek) {
                 binding.tvAll.setTextColor(Color.WHITE)

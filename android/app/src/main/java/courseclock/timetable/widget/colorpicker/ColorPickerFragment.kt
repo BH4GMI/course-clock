@@ -57,15 +57,13 @@ class ColorPickerFragment : BaseDialogFragment(), ColorPickerView.OnColorChanged
             binding.etColor.filters = arrayOf<InputFilter>(InputFilter.LengthFilter(6))
         }
 
-        view.setOnTouchListener { v, _ ->
+        view.setOnClickListener { v ->
             if (v != binding.etColor && binding.etColor.hasFocus()) {
                 binding.etColor.clearFocus()
                 val imm = requireActivity().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.hideSoftInputFromWindow(binding.etColor.windowToken, 0)
                 binding.etColor.clearFocus()
-                return@setOnTouchListener true
             }
-            false
         }
 
         setHex(color)

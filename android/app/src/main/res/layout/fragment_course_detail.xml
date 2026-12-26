@@ -16,13 +16,13 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="56dp"
             android:gravity="center_vertical">
             <TextView android:layout_width="0dp" android:layout_height="wrap_content"
-                android:layout_weight="1" android:text="课程详情"
+                android:layout_weight="1" android:text="@string/label_fragment_course_detail_8"
                 android:textColor="@color/text_secondary" android:textSize="13sp" />
             <TextView android:id="@+id/close_detail" style="@style/IconTextViewStyle"
                 android:layout_width="48dp" android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true" android:focusable="true" android:gravity="center"
-                android:contentDescription="关闭课程详情" android:text="@string/icon_close"
+                android:contentDescription="@string/label_fragment_course_detail_9" android:text="@string/icon_close"
                 android:textColor="@color/text_secondary" android:textSize="20sp" />
         </LinearLayout>
         <LinearLayout android:id="@+id/course_switcher"
@@ -31,7 +31,7 @@
             <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/previous_course"
                 android:layout_width="48dp" android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="上一门重叠课程" android:padding="14dp" android:rotation="180"
+                android:contentDescription="@string/label_fragment_course_detail_10" android:padding="14dp" android:rotation="180"
                 app:srcCompat="@drawable/ic_chevron_right" app:tint="@color/widget_panel_text" />
             <TextView android:id="@+id/course_counter"
                 android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
@@ -41,7 +41,7 @@
             <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/next_course"
                 android:layout_width="48dp" android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="下一门重叠课程" android:padding="14dp"
+                android:contentDescription="@string/label_fragment_course_detail_11" android:padding="14dp"
                 app:srcCompat="@drawable/ic_chevron_right" app:tint="@color/widget_panel_text" />
         </LinearLayout>
         <View android:id="@+id/v_color_bar" android:layout_width="32dp" android:layout_height="3dp"
@@ -81,14 +81,14 @@
             <TextView android:id="@+id/row_reminder" android:layout_width="0dp" android:layout_height="wrap_content"
                 android:layout_weight="1" android:minHeight="48dp" android:background="?attr/selectableItemBackground"
                 android:clickable="true" android:focusable="true" android:gravity="center_vertical"
-                android:text="提醒设置" android:textColor="@color/text_secondary" android:textSize="13sp" />
+                android:text="@string/label_fragment_course_detail_12" android:textColor="@color/text_secondary" android:textSize="13sp" />
             <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/ib_edit"
                 android:layout_width="48dp" android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="编辑课程"
+                android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="@string/label_fragment_course_detail_13"
                 android:padding="12dp" app:srcCompat="@android:drawable/ic_menu_edit" app:tint="@color/colorPrimary" />
             <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/ib_delete_course"
                 android:layout_width="48dp" android:layout_height="48dp" android:layout_marginStart="8dp"
-                android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="删除课程"
+                android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="@string/label_fragment_course_detail_14"
                 android:padding="12dp" app:srcCompat="@android:drawable/ic_menu_delete" app:tint="@color/text_secondary" />
         </LinearLayout>
     </LinearLayout>

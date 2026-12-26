@@ -10,7 +10,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,7 +22,7 @@ import java.io.File
  * 抛 "Migration didn't properly handle"——所以这里在真实 SQLite 上先建 v10 库、
  * 跑迁移、再用 Room 打开并触发校验，把这一步提前到编译期旁边。
  *
- * v10 建库 SQL 取自 exportSchema 导出的 schemas/.../10.json（与当年装机上的库一致），
+ * v10 建库 SQL 取自 exportSchema 导出的 schemas/.../$version.json（与当年装机上的库一致），
  * 身份哈希也写回 room_master_table，Room 才会把它当成 v10 并执行迁移而不是报错。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -32,10 +31,9 @@ class Migration10To11Test {
     private val application: Application = ApplicationProvider.getApplicationContext()
     private val dbName = "migration-test.db"
 
-    @Before
-    fun createV10Database() {
+    private fun createDatabase(version: Int) {
         application.deleteDatabase(dbName)
-        val schema = JSONObject(File("schemas/courseclock.timetable.AppDatabase/10.json").readText())
+        val schema = JSONObject(File("schemas/courseclock.timetable.AppDatabase/$version.json").readText())
                 .getJSONObject("database")
         val db = application.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null)
         db.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER NOT NULL, identity_hash TEXT, PRIMARY KEY(id))")
@@ -63,11 +61,12 @@ class Migration10To11Test {
                 "showSat, showSun, sundayFirst, showOtherWeekCourse, showTime, type) " +
                 "VALUES(1, '课表一', 20, '', 1, '', 25, " +
                 "64, 100, 10, 64, 100, 10, -1, -1, -1, -1, -1, -1, 1, 1, 0, 1, 1, 0)")
-        db.execSQL("INSERT INTO CourseBaseBean(id, courseName, color, tableId, notAttend, retake) VALUES(1, '多教室课', '', 1, 0, 0)")
+        if (version == 9) db.execSQL("INSERT INTO CourseBaseBean VALUES(1, '多教室课', '', 1)")
+        else db.execSQL("INSERT INTO CourseBaseBean(id, courseName, color, tableId, notAttend, retake) VALUES(1, '多教室课', '', 1, 0, 0)")
         db.execSQL("INSERT INTO CourseDetailBean VALUES(1, 1, NULL, NULL, 1, 2, 1, 16, 0, 1, '')")
         // user_version 必须写成 10：Room 据此判定"旧版本库，走 onUpgrade(10→11)"；
         // 留 0 会被当成全新库走 onCreate，直接拿 v11 校验 v10 结构而报错。
-        db.version = 10
+        db.version = version
         db.close()
     }
 
@@ -77,13 +76,22 @@ class Migration10To11Test {
     }
 
     @Test
-    fun migratesAndKeepsMultiRoomRows() = runBlocking {
+    fun migratesAndKeepsMultiRoomRows() = verifyMigration(10)
+
+    @Test
+    fun migratesFromNineWithoutLosingCourses() = verifyMigration(9)
+
+    private fun verifyMigration(version: Int) = runBlocking {
+        createDatabase(version)
         val db = androidx.room.Room.databaseBuilder(application, AppDatabase::class.java, dbName)
-                .addMigrations(AppDatabase.MIGRATION_10_11)
+                .addMigrations(AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11)
                 .allowMainThreadQueries()
                 .build()
         try {
             // 首次查询触发 Room 的 schema 校验：迁移 SQL 与 v11 实体不一致会直接抛异常。
+            val course = db.courseDao().getCourseByIdOfTable(1, 1)!!
+            assertTrue(!course.notAttend && !course.retake)
+            assertEquals("多教室课", course.courseName)
             val rooms = db.courseDao().getExistedRooms(1)
             assertTrue("NULL room 应被归一为空串并存活", rooms.contains(""))
 

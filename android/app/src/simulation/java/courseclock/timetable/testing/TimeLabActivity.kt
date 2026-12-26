@@ -63,8 +63,8 @@ class TimeLabActivity : BaseActivity() {
         }
         body.addView(time, LinearLayout.LayoutParams(-1, dp(72)))
         val endpoints = LinearLayout(this)
-        endpoints.addView(TextView(this).apply { text = "00:00" }, LinearLayout.LayoutParams(0, -2, 1f))
-        endpoints.addView(TextView(this).apply { text = "23:59"; gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 1f))
+        endpoints.addView(TextView(this).apply { setText(courseclock.timetable.R.string.day_start) }, LinearLayout.LayoutParams(0, -2, 1f))
+        endpoints.addView(TextView(this).apply { setText(courseclock.timetable.R.string.day_end); gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(endpoints)
         seek = SeekBar(this).apply {
             max = 86399
@@ -164,7 +164,7 @@ class TimeLabActivity : BaseActivity() {
     }
 
     private fun render() {
-        status.text = CourseClock.message + if (CourseClock.playing) " · ${CourseClock.speed} 倍速" else ""
+        status.text = if (CourseClock.playing) getString(courseclock.timetable.R.string.play_speed, CourseClock.message, CourseClock.speed.toString()) else CourseClock.message
         controls.forEach { it.isEnabled = !CourseClock.applying }
         play.setImageResource(if (CourseClock.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
         play.contentDescription = if (CourseClock.playing) "暂停" else "播放"

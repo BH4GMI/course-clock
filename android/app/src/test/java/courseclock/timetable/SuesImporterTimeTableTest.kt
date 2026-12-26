@@ -122,8 +122,8 @@ class SuesImporterTimeTableTest {
      * 用占比最大的那套，轴与屏幕上大多数课块就是对齐的。设置页可以再手动改（见 `ofPreferred`）。
      */
     @Test
-    fun `default group follows the scheme with the most arrangements`() {
-        // D 楼（C 方案）3 条、B 楼（B 方案）1 条 ⇒ 轴应当是 C
+    fun `default group anchors morning origin at 0955 even when C has more arrangements`() {
+        // D 楼（C 方案 10:15）3 条、B 楼（B 方案 09:55）1 条 ⇒ 轴仍锚定 09:55（B 方案），避免 09:55 课向上侵入 1~2 节
         val json = """
             {"currentWeek":1,"weekIndices":[1,2,3],"lessons":[
              {"id":1,"course":{"nameZh":"D楼课一"},"scheduleText":{"dateTimePlacePersonText":{"textZh":"1~8周 星期一 3~4节 松江校区 D210多 张三"}}},
@@ -133,7 +133,7 @@ class SuesImporterTimeTableTest {
             ]}
         """.trimIndent()
         val times = CourseTimes.of(SuesEamsImporter.parse(json).timeDetails)
-        assertEquals("轴应取占比最大的 C 方案（D、E 楼）", expected(morningC), rowsOf(times, CourseTimes.DEFAULT_GROUP))
+        assertEquals("轴应统一锚定 09:55（B 方案）", expected(morningB), rowsOf(times, CourseTimes.DEFAULT_GROUP))
     }
 
     /** 并列时取 B（学校口径里的"其他楼宇、教学场所"），保证同一份数据每次导入得到同一个轴。 */
@@ -190,7 +190,7 @@ class SuesImporterTimeTableTest {
             ]}
         """.trimIndent()
         val times = CourseTimes.of(SuesEamsImporter.parse(json).timeDetails)
-        assertEquals("只有 E 楼那门 3~4 节的课有权投票，轴应是 C", expected(morningC),
+        assertEquals("长实验不把轴拉到 A，且统一 09:55 坐标起点应是 B", expected(morningB),
                 rowsOf(times, CourseTimes.DEFAULT_GROUP))
     }
 
